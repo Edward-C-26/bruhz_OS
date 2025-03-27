@@ -330,6 +330,14 @@ int memio_cntl(struct io * io, int cmd, void * arg) {
                 return 0;       
             }
             return -EINVAL;
+        case IOCTL_SETEND:
+            result = ioctl(sio->bkgio, IOCTL_SETEND, ullarg);
+            if (result == 0) {
+                sio->end = *ullarg;
+                return 0;
+            } else {
+                return -ENOTSUP;
+            }
         case IOCTL_GETBLKSZ:
             return 1;           // block size is 1 byte
         default:
