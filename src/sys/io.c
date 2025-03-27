@@ -279,7 +279,20 @@ long memio_readat (
 {
     // FIX ME
     struct memio * const mio = (void*)io - offsetof(struct memio, io);
-    return ioreadat(&mio->io, pos, buf, mio->size);
+
+    // don't read beyond end of memory
+    if (pos >= mio->size) {
+        return 0;
+    }
+
+    // adjust buffer size if it exceeds the memory
+    if (pos + bufsz > mio->size) {
+        bufsz = mio->size - pos;
+    }
+    
+    memcpy(buf, (char *)mio->buf + pos, bufsz);
+
+    return bufsz;
 }
 
 long memio_writeat (
@@ -289,11 +302,24 @@ long memio_writeat (
 {
     // FIX ME
     struct memio * const mio = (void*)io - offsetof(struct memio, io);
-    return iowriteat(&mio->io, pos, buf, mio->size);
+
+    // don't write if beyond memory size
+    if (pos >= mio->size) {
+        return 0;
+    }
+
+    // adjust length if it exceeds the memory size
+    if (pos + len > mio->size) {
+        len = mio->size - pos;
+    }
+
+    memcpy((char *)mio->buf + pos, buf, len);
+    return len;
 }
 
 int memio_cntl(struct io * io, int cmd, void * arg) {
     // FIX ME
+    return -ENOTSUP;
 }
 
 void seekio_close(struct io * io) {
