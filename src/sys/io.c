@@ -319,7 +319,22 @@ long memio_writeat (
 
 int memio_cntl(struct io * io, int cmd, void * arg) {
     // FIX ME
-    return -ENOTSUP;
+    struct memio * const mio = (void*)io - offsetof(struct memio, io);
+    unsigned long long * ullarg = arg;
+    int result;
+
+    switch(cmd) {
+        case IOCTL_GETEND:
+            if(ullarg) {        // check if arg is NULL so there is somewhere to put the size
+                *ullarg = mio->size;
+                return 0;       
+            }
+            return -EINVAL;
+        case IOCTL_GETBLKSZ:
+            return 1;           // block size is 1 byte
+        default:
+            return -ENOTSUP;    // inproper command
+    }
 }
 
 void seekio_close(struct io * io) {
