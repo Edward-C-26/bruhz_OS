@@ -69,6 +69,11 @@ static const struct iointf seekio_iointf = {
     .readat = &seekio_readat,
     .writeat = &seekio_writeat
 };
+static const struct iointf memio_iointf = {
+    .writeat = &memio_writeat,
+    .readat = &memio_readat,
+    .cntl = &memio_cntl
+}
 
 // EXPORTED FUNCTION DEFINITIONS
 //
@@ -225,6 +230,14 @@ int ioseek(struct io * io, unsigned long long pos) {
 
 struct io * create_memory_io(void * buf, size_t size) {
     // FIX ME
+    struct memio * mio;
+    // io
+    mio = kmalloc(sizeof(struct memio));
+    // buf*
+    mio->buf = buf;
+    // size
+    mio->size = size;
+    return ioint1(&mio->io, &memio_iointf);
 }
 
 struct io * create_seekable_io(struct io * io) {
@@ -262,6 +275,8 @@ long memio_readat (
     void * buf, long bufsz)
 {
     // FIX ME
+    struct memio * const mio = (void*)io - offsetof(struct memio, io);
+    return ioreadat(mio->io, pos, buf, mio->size);
 }
 
 long memio_writeat (
@@ -270,6 +285,8 @@ long memio_writeat (
     const void * buf, long len)
 {
     // FIX ME
+    struct memio * const mio = (void*)io - offsetof(struct memio, io);
+    return iowriteat(mio->io, pos, buf, mio->size);
 }
 
 int memio_cntl(struct io * io, int cmd, void * arg) {
