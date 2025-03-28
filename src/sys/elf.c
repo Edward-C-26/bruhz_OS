@@ -100,6 +100,99 @@ struct elf64_phdr {
 
 #define  EM_RISCV   243
 
+// Validates an ELF file, then loads ELF file into memory, returning the start of the entry point through eptr. 
 int elf_load(struct io * elfio, void (**eptr)(void)) {
     // FIX ME
+
+    // verify elf file is valid
+    //  read header struct
+    struct elf64_ehdr elf_header;
+    long read_result = ioread(elfio, &elf_header, sizeof(struct elf64_ehdr));
+
+    if (read_result != sizeof(struct elf64_ehdr)) {
+        return -EIO;    // error if improper size
+    }
+    
+    //  validate identification (magic number)
+    if (elf_header.e_ident[0] != 0x7F ||
+        elf_header.e_ident[1] != 'E' ||
+        elf_header.e_ident[2] != 'L' ||
+        elf_header.e_ident[3] != 'F') {
+        return -EINVAL; // invalid ELF magic number
+    }
+
+    // validate class
+    if (elf_header.e_ident[EI_CLASS] != ELFCLASS64) {
+        return -EINVAL; // not a 64 bit ELF file
+    }
+
+    // validate data encoding
+    if (elf_header.e_ident[EI_DATA] != ELFDATA2LSB) {
+        return -EINVAL; // Not little-endian
+    }
+
+    // validate version
+    if (elf_header.e_ident[EI_VERSION] != EV_CURRENT) {
+        return -EINVAL; // Invalid ELF version
+    }
+
+    // validate architecture
+    if (elf_header.e_machine != EM_RISCV) {
+        return -EINVAL; // not a RISC-V ELF file
+    }
+
+    //  ***unsure if verifying OSABI and ABI are necessary***
+
+    // read program headers
+    if (elf_header.e_phnum > 0) {
+        // allocate memory for program header table
+        struct elf64_phdr *program_headers = kmalloc(elf_header.e_phnum * sizeof(struct elf64_phdr));
+        if (program_headers == NULL) {
+            return -ENOMEM; // memory allocation error
+        }
+
+        // read the program header table
+        long read_result = ioreadat(elfio, elf_header.e_phoff, program_headers, elf_header.e_phnum * sizeof(struct elf64_phdr));
+        // verify correct size read
+        if (read_result != elf_header.e_phnum * sizeof(struct elf64_phdr)) {
+            kfree(program_headers);
+            return -EIO; // I/O error
+        }
+
+        // loop through the program header table
+        for(int ph_ind=0; ph_ind < elf_header.e_phnum; ph_ind++) {
+            struct elf64_phdr phdr = program_headers[ph_ind];
+            if(phdr.p_type == PT_LOAD) {
+                // allocate memory for segment
+                void* segment_memory = kmalloc(phdr.p_memsz);
+
+                // read segment data from program header
+                long read_result = ioreadat(elfio, phdr.p_offset, segment_memory, phdr.p_filesz);
+                // check if reading data failed
+                if(read_result != phdr.p_filesz) {
+                    kfree(program_headers);
+                    kfree(segment_memory);
+                    return -EIO; // I/O error
+                }
+
+                // zero fill remaining memory
+                if(phdr.p_memsz > phdr.p_filesz) {
+                    memset(segment_memory + phdr.p_filesz, 0, phdr.p_memsz - phdr.p_filesz);
+                }
+
+                // set memory permissions based on program header.p_flags
+
+            }
+        }
+
+        // clean up program_headers
+        kfree(program_headers);
+
+    }
+
+    
+    // set eptr to entry point address of program
+
+
+    // return 0 on success, error code on failure
 }
