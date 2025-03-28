@@ -331,9 +331,9 @@ int memio_cntl(struct io * io, int cmd, void * arg) {
             }
             return -EINVAL;
         case IOCTL_SETEND:
-            result = ioctl(sio->bkgio, IOCTL_SETEND, ullarg);
+            result = ioctl(mio->bkgio, IOCTL_SETEND, ullarg);
             if (result == 0) {
-                sio->end = *ullarg;
+                mio->end = *ullarg;
                 return 0;
             } else {
                 return -ENOTSUP;
