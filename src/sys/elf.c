@@ -112,6 +112,8 @@ int elf_load(struct io * elfio, void (**eptr)(void)) {
     // verify elf file is valid
     //  read header struct
     struct elf64_ehdr elf_header;
+    uint64_t segment_start, segment_end;
+
     long read_result = ioread(elfio, &elf_header, sizeof(struct elf64_ehdr));
 
     if (read_result != sizeof(struct elf64_ehdr)) {
@@ -168,6 +170,14 @@ int elf_load(struct io * elfio, void (**eptr)(void)) {
         for(int ph_ind=0; ph_ind < elf_header.e_phnum; ph_ind++) {
             struct elf64_phdr phdr = program_headers[ph_ind];
             if(phdr.p_type == PT_LOAD) {
+                // check if segment in correct memory range
+                segment_start = phdr.p_vaddr;
+                segment_end = phdr.p_vaddr + phdr.p_memsz;
+                if (segment_start < UMEM_START_VMA || segment_end > UMEM_END_VMA) {
+                    kfree(program_headers);
+                    return -EINVAL; // invalid memory range
+                }
+
                 // allocate memory for segment
                 void* segment_memory = kmalloc(phdr.p_memsz);
 
@@ -185,8 +195,7 @@ int elf_load(struct io * elfio, void (**eptr)(void)) {
                     memset(segment_memory + phdr.p_filesz, 0, phdr.p_memsz - phdr.p_filesz);
                 }
 
-                // set memory permissions based on program header.p_flags
-
+                // no memory permissions done
             }
         }
 
@@ -197,7 +206,8 @@ int elf_load(struct io * elfio, void (**eptr)(void)) {
 
     
     // set eptr to entry point address of program
+    *eptr = (void *)elf_header.e_entry;
 
-
-    // return 0 on success, error code on failure
+    // success
+    return 0;
 }
