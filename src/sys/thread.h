@@ -19,6 +19,19 @@ struct condition {
 	struct thread_list wait_list;
 };
 
+//MP3.1: Lock struct declaration
+//Contains a released condition variable and pointer to thread that owns lock
+//Contains a counter of the number of threads waiting on the lock and the number
+//of times the owner thread has claimed the lock
+//Also contains a next pointer to create the lock list for each thread
+struct lock {
+    struct condition released;
+    struct thread * owner;
+    struct lock * next;
+    uint16_t wait_num;
+    uint16_t claim_count;
+};
+
 // EXPORTED FUNCTION DECLARATIONS
 //
 
@@ -106,5 +119,31 @@ extern void condition_wait(struct condition * cond);
 // added to the wait queue.
 
 extern void condition_broadcast(struct condition * cond);
+
+//MP 3.1 Declaration: Locks
+
+//This function creates a lock
+//The lock begins unclaimed, need to call lock_acquire() for a thread to claim it
+//Clears all member variables of the lock struct and calls condition_init on the release CV.
+extern void lock_init(struct lock * lock);
+
+
+//This function claims the provided lock for the current thread if it is unclaimed.
+//If the thread has already been claimed, the thread increments the waiting counter of the lock
+//and waits on the released condition variable.
+//Once the lock is released, waiting threads will decrement the waiting counter and
+//claim the lock.
+//We allow recursive locking, owner can claim lock again and increase claim counter.
+//Adds lock to the lock list for the current thread at the head
+extern void lock_acquire(struct lock * lock);
+
+//This function releases a lock held by the current thread.
+//If non-owner thread calls this, function just returns
+//Sets the owner pointer of the lock to NULL and broadcasts the released condition variable.
+//Also searches the thread's linked list and removes the lock from it
+//We allow recursive locking, if owner has multiple claims, claim count is decremented
+//and owner keeps control of the lock.
+extern void lock_release(struct lock * lock);
+
 
 #endif // _THREAD_H_
