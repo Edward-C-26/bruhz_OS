@@ -101,6 +101,11 @@ struct elf64_phdr {
 #define  EM_RISCV   243
 
 // Validates an ELF file, then loads ELF file into memory, returning the start of the entry point through eptr. 
+// An executable file using the ELF file format consists of an ELF header, 
+// followed by a program header table or a section header table, or both. 
+// The ELF header is always at offset zero of the file. 
+// The program header table and the section header table's offset in the file are defined in the ELF header. 
+// The two tables describe the rest of the particularities of the file. 
 int elf_load(struct io * elfio, void (**eptr)(void)) {
     // FIX ME
 
