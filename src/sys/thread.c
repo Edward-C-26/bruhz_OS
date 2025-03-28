@@ -78,6 +78,7 @@ struct thread {
     struct thread * list_next;
     struct condition * wait_cond;
     struct condition child_exit;
+    struct lock * lock_list;    //MP 3.1: Linked list of locks held by thread
 };
 
 // INTERNAL MACRO DEFINITIONS
@@ -516,6 +517,7 @@ struct thread * create_thread(const char * name) {
     thr->id = tid;
     thr->name = name;
     thr->parent = TP;
+    thr->lock_list = NULL;  //MP 3.1: Initialize the lock list head to NULL
     return thr;
 }
 
@@ -531,10 +533,19 @@ void running_thread_suspend(void) {
     struct thread * next = tlremove(&ready_list);
     restore_interrupts(pie);
 
+    //MP 3.1: If the current thread was exited, release its locks
+    if(TP->state == THREAD_EXITED){
+        while(TP->lock_list != NULL){
+            TP->lock_list->claim_count = 1;
+            lock_release(TP->lock_list);
+        }
+    }
+
     //Set next status to the running thread and switch to it
     set_thread_state(next, THREAD_SELF);
     
     struct thread * prev = _thread_swtch(next);
+
 
     //If the previous thread was exited, free its stack
     if(prev->state == THREAD_EXITED){
@@ -633,4 +644,92 @@ void idle_thread_func(void) {
             asm ("wfi");
         enable_interrupts();
     }
+}
+
+//MP 3.1: Locks
+
+//Inputs: struct lock * lock
+//Ouptuts: None
+//Description: Initializes lock struct and release condition struct within the lock.
+//Clears waiting list of released CV, and sets owner pointer, waiting counter, and claim count to 0.
+//Side Effects: Modifies values within the provided lock struct.
+void lock_init(struct lock * lock){
+    //Calls clear on waiting list of CV, no name provided 
+    condition_init(&(lock->released), NULL);
+    lock->owner = NULL;
+    lock->next = NULL;
+    lock->wait_num = 0;
+    lock->claim_count = 0;
+    return;
+}
+
+//Inputs: struct lock * lock
+//Ouptuts: None
+//Description: If lock is unclaimed, claims it for current thread and adds lock to the threads lock list.
+//Otherwise, wait for released condition variable of lock struct to be broadcast.
+//Side Effects: Modifies owner, wait num, and claim count of lock struct, can cause threads to wait.
+void lock_acquire(struct lock * lock){
+    //Allow recursive locking, owner can claim multiple times
+    if(lock->owner == TP){
+        lock->claim_count += 1;
+        return;
+    }
+    //Wait until lock has no owner
+    while (lock->owner != NULL){
+        lock->wait_num += 1;
+        condition_wait(&(lock->released));
+        lock->wait_num -= 1;
+    }
+    //New thread becomes owner of the lock
+    lock->owner = TP;
+    lock->claim_count = 1;
+    //Insert the lock at the head of the lock_list
+    lock->next = TP->lock_list;
+    TP->lock_list = lock;
+    return;
+}
+
+//Inputs: struct lock * lock
+//Ouptuts: None
+//Description: If the lock has been claimed multiple times, decreases the claim count.
+//If the final claim on the lock is removed, set owner to NULL, removes the lock from
+//the thread's lock list, and broadcasts the condition variable 
+//Side Effects: Modifies owner and claim count of lock struct, calls condition broadcast.
+void lock_release(struct lock * lock){
+    //Only the owner thread can release a lock
+    if(lock->owner != TP){
+        return;
+    }
+    //We allow recursive locking, decrease claim count if > 1
+    //If claim count is 1 release the lock and signal waiting threads
+    if(lock->claim_count > 1){
+        lock->claim_count -= 1;
+    }
+    else if(lock->claim_count == 1){
+        lock->claim_count -= 1;
+        lock->owner = NULL;
+        //Find lock in the thread's lock list and remove it
+        struct lock * list_walk = TP->lock_list;
+        struct lock * list_prev = NULL;
+        while(list_walk != NULL){
+            if(list_walk == lock){
+                //Case where lock is list head
+                if(list_prev == NULL){
+                    TP->lock_list = list_walk->next;
+                    list_walk->next = NULL;
+                }
+                //Case where lock is at any other spot in the list
+                else{
+                    list_prev->next = list_walk->next;
+                    list_walk->next = NULL;
+                }
+            }
+            //Walk to next lock in the lock list
+            list_prev = list_walk;
+            list_walk = list_walk->next;
+        }
+        //Notify other threads that lock has been released
+        condition_broadcast(&(lock->released));
+    }
+    return;
 }
