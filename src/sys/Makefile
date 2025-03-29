@@ -120,7 +120,7 @@ blob.o:
 clean:
 	rm -rf *.o dev/*.o test/*.o demo/*.o *.elf
 
-kernel_test.elf: $(T_OBJS) main.o blob.o
+kernel_test.elf: $(T_OBJS) main_tests.o blob.o
 	$(LD) $(LDFLAGS) -T kernel.ld -o $@ $^
 
 run_test: kernel_test.elf
