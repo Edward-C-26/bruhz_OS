@@ -56,6 +56,43 @@
 #define VIRTIO_BLK_F_DISCARD        13
 #define VIRTIO_BLK_F_WRITE_ZEROES   14
 
+//MP3.1: INTERNAL TYPE DEFINTITIONS
+//Create a struct for the vio block device, contains mmio regs, interupt request number
+//instance number, io, 
+struct vioblk_device {
+    volatile struct virtio_mmio_regs * regs;
+    int irqno;
+    int instno;
+
+    struct io io;
+
+    struct {
+        uint16_t last_used_idx;
+
+        union {
+            struct virtq_avail avail;
+            char _avail_filler[VIRTQ_AVAIL_SIZE(1)];
+        };
+
+        union {
+            volatile struct virtq_used used;
+            char _used_filler[VIRTQ_USED_SIZE(1)];
+        };
+
+        // The first descriptor is a regular descriptor and is the one used in
+        // the avail and used rings.
+
+        struct virtq_desc desc[1];
+    } vq;
+
+    //block size of the vioblk device
+    uint32_t blksz;
+    //char buf[];
+
+    //I added this condition variable to enable the vioblk to condition wait
+    struct condition data_ready;
+};
+
 // INTERNAL FUNCTION DECLARATIONS
 //
 
@@ -92,6 +129,13 @@ void vioblk_attach(volatile struct virtio_mmio_regs * regs, int irqno) {
     // We want:
     //  - VIRTIO_BLK_F_BLK_SIZE and
     //  - VIRTIO_BLK_F_TOPOLOGY.
+    
+    //M: Defined variables for features and result of feature negotiation
+    virtio_featset_t enabled_features, wanted_features, needed_features;
+    int result;
+
+    //M: Signal device that we found a driver
+    regs->status |= VIRTIO_STAT_DRIVER;
 
     virtio_featset_init(needed_features);
     virtio_featset_add(needed_features, VIRTIO_F_RING_RESET);
@@ -107,15 +151,40 @@ void vioblk_attach(volatile struct virtio_mmio_regs * regs, int irqno) {
         return;
     }
 
-    // If the device provides a block size, use it. Otherwise, use 512.
+    //MP 3.1: Create a vioblk struct and allocate memory for it
+    struct vioblk_device * viobdev;
+    viobdev = kcalloc(1, sizeof(struct vioblk_device));
 
+    // If the device provides a block size, use it. Otherwise, use 512.
+    //MP 3.1: changed blksz to viobdev->blksz
     if (virtio_featset_test(enabled_features, VIRTIO_BLK_F_BLK_SIZE))
-        blksz = regs->config.blk.blk_size;
+        viobdev->blksz = regs->config.blk.blk_size;
     else
-        blksz = 512;
+        viobdev->blksz = 512;
 
     // blksz must be a power of two
-    assert (((blksz - 1) & blksz) == 0);
+    assert(((viobdev->blksz - 1) & viobdev->blksz) == 0);
 
     // FIX ME
+    //Create io interface for the vioblk device
+    static const struct iointf viorng_iointf = {
+        .close = &vioblk_close,
+        .readat = &vioblk_readat,
+        .readat = &vioblk_writeat,
+        .cntl = &vioblk_cntl
+    };
+
+    //Set the registers and irqno of the viorng device
+    viobdev->regs = regs;
+    viobdev->irqno = irqno;
+
+    //Connect the iointerface and the io struct in viorng
+    ioinit0(&viobdev->io, &viorng_iointf);
+
+    //viobdev->vq.desc->addr = (uint64_t)viobdev->buf;
+    viobdev->vq.desc->len = viobdev->blksz;
+    viobdev->vq.desc->flags = VIRTQ_DESC_F_WRITE;
+    viobdev->vq.desc->next = 0;
+
+
 }
