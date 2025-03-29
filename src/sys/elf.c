@@ -117,7 +117,9 @@ int elf_load(struct io * elfio, void (**eptr)(void)) {
     struct elf64_ehdr elf_header;
     uint64_t segment_start, segment_end;
 
-    long read_result = ioread(elfio, &elf_header, sizeof(struct elf64_ehdr));
+    //M: vioblk and memio have no read function, must be readat
+    long read_result = ioreadat(elfio, 0, &elf_header, sizeof(struct elf64_ehdr));
+
 
     if (read_result != sizeof(struct elf64_ehdr)) {
         return -EIO;    // error if improper size

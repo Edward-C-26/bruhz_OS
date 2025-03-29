@@ -59,9 +59,15 @@ void main(void) {
 
     //Testing: create memory io interface at blob start for size of blob
     struct io *memio = create_memory_io(_kimg_blob_start, (size_t)_kimg_blob_end - (size_t)_kimg_blob_start);
-    char * readbuf; //each address is a byte, equivalent to char
-    readbuf = kmalloc((size_t)_kimg_blob_end - (size_t)_kimg_blob_start);
-    long result_mior = ioreadat(memio, 0, readbuf, (size_t)_kimg_blob_end - (size_t)_kimg_blob_start);
-    kprintf("Read Result: %s\n", readbuf);
+    //char * readbuf; //each address is a byte, equivalent to char
+    //readbuf = kmalloc((size_t)_kimg_blob_end - (size_t)_kimg_blob_start);
+    //long result_mior = ioreadat(memio, 0, readbuf, (size_t)_kimg_blob_end - (size_t)_kimg_blob_start);
+    //kprintf("Read Result: %s\n", readbuf);
+    
+    //Test ELF load on hello.o file renamed to blob.raw
+    void(*start_addr)() = NULL;
+    elf_load(memio, &start_addr);
+
+    start_addr(termio);
 
 }

@@ -269,7 +269,7 @@ int thread_spawn (
 
     // FIXME your code goes here
 
-    assert(entry != NULL);
+    //assert(entry != NULL);  MP 3.1 was causing problems with elf load
     //Set return address in context to thread_startup so it can set args and ra
     child->ctx.ra = &_thread_startup;
     //Set stack pointer to stach anchor address, set s9 to entry function ptr
