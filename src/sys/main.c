@@ -14,6 +14,10 @@
 
 #define VIRTIO_MMIO_STEP (VIRTIO1_MMIO_BASE-VIRTIO0_MMIO_BASE)
 extern char _kimg_end[]; 
+//Testing: addd this to access read-only memory allocated by the blob
+extern char _kimg_blob_start[];
+extern char _kimg_blob_end[];
+
 void main(void) {
     struct io *blkio;
     struct io *termio;
@@ -36,13 +40,15 @@ void main(void) {
         virtio_attach ((void*)VIRTIO0_MMIO_BASE + i*VIRTIO_MMIO_STEP, VIRTIO0_INTR_SRCNO + i);
     }
 
-    result = open_device("vioblk", 0, &blkio);
+    //result = open_device("vioblk", 0, &blkio);
+    result = 1;
     if (result < 0) {
         kprintf("Error: %d\n", result);
         panic("Failed to open vioblk\n");
     }
 
-    result = fsmount(blkio);
+
+    //result = fsmount(blkio);
     if (result < 0) {
         kprintf("Error: %d\n", result);
         panic("Failed to mount filesystem\n");
@@ -54,11 +60,21 @@ void main(void) {
         panic("Failed to open UART\n");
     }
 
-    result = fsopen("trek", &trekio);
+    //Was returning error for testing, so commented it out
+    //result = fsopen("trek", &trekio);
     if (result < 0) {
         kprintf("Error: %d\n", result);
         panic("Failed to open trek\n");
     }
+
+
+    //Testing: create memory io interface at blob start for size of blob
+    struct io *memio = create_memory_io(_kimg_blob_start, (size_t)_kimg_blob_end - (size_t)_kimg_blob_start);
+    char * readbuf; //each address is a byte, equivalent to char
+    readbuf = kmalloc((size_t)_kimg_blob_end - (size_t)_kimg_blob_start);
+    long result_mior = ioreadat(memio, 0, readbuf, (size_t)_kimg_blob_end - (size_t)_kimg_blob_start);
+    kprintf("Read Result: %s\n", readbuf);
+
 
     // TODO:
     // 1. Load the trek file into memory

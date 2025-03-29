@@ -19,18 +19,12 @@ struct condition {
 	struct thread_list wait_list;
 };
 
-//MP3.1: Lock struct declaration
+//MP3.1: Opaque Lock struct declaration
 //Contains a released condition variable and pointer to thread that owns lock
 //Contains a counter of the number of threads waiting on the lock and the number
 //of times the owner thread has claimed the lock
 //Also contains a next pointer to create the lock list for each thread
-struct lock {
-    struct condition released;
-    struct thread * owner;
-    struct lock * next;
-    uint16_t wait_num;
-    uint16_t claim_count;
-};
+struct lock;
 
 // EXPORTED FUNCTION DECLARATIONS
 //

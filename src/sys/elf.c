@@ -12,6 +12,9 @@
 #include "assert.h"
 #include "error.h"
 
+//M: need heap.h for kmalloc
+#include "heap.h"
+
 #include <stdint.h>
 
 // Offsets into e_ident

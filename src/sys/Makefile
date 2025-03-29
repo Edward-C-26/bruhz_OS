@@ -35,6 +35,29 @@ OBJS = \
 	dev/vioblk.o \
 	dev/rtc.o \
 	dev/uart.o \
+
+	T_OBJS = \
+	assert.o \
+	console.o \
+	thread.o \
+	device.o \
+	elf.o \
+	error.o \
+	excp.o \
+	heap0.o \
+	intr.o \
+	io.o \
+	plic.o \
+	see.o \
+	start.o \
+	string.o \
+	timer.o \
+	trap.o \
+	thrasm.o \
+	dev/viorng.o \
+	dev/virtio.o \
+	dev/rtc.o \
+	dev/uart.o \
 	
 
 CFLAGS = -Wall -Werror=implicit-function-declaration
@@ -65,9 +88,10 @@ QEMUOPTS += -machine virt -bios none -nographic
 QEMUOPTS += -object rng-random,filename=/dev/urandom,id=rng0
 QEMUOPTS += -device virtio-rng-device,rng=rng0
 
+#No vioblk yet, so comment it out
 # vioblk device
-QEMUOPTS += -drive file=ktfs.raw,id=blk0,if=none,format=raw,readonly=false
-QEMUOPTS += -device virtio-blk-device,drive=blk0
+#QEMUOPTS += -drive file=ktfs.raw,id=blk0,if=none,format=raw,readonly=false
+#QEMUOPTS += -device virtio-blk-device,drive=blk0
 
 # serial device
 QEMUOPTS += -serial mon:stdio
@@ -95,3 +119,12 @@ blob.o:
 
 clean:
 	rm -rf *.o dev/*.o test/*.o demo/*.o *.elf
+
+kernel_test.elf: $(T_OBJS) main.o blob.o
+	$(LD) $(LDFLAGS) -T kernel.ld -o $@ $^
+
+run_test: kernel_test.elf
+	$(QEMU) $(QEMUOPTS) -m 8M -kernel $<
+
+debug_test: kernel_test.elf
+	$(QEMU) $(QEMUOPTS) -m 8M -kernel $< -S -s
