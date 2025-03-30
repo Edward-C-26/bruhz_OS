@@ -31,6 +31,11 @@
 // COMPILE-TIME PARAMETERS
 //
 
+//MP3.1: block device always works in 512 byte blocks even if block size set differently
+#ifndef VIOBLK_BLK_SIZE
+#define VIOBLK_BLK_SIZE 512
+#endif
+
 #ifndef VIOBLK_INTR_PRIO
 #define VIOBLK_INTR_PRIO 1
 #endif
@@ -82,12 +87,15 @@ struct vioblk_device {
         // The first descriptor is a regular descriptor and is the one used in
         // the avail and used rings.
 
-        struct virtq_desc desc[1];
+        struct virtq_desc desc[2];
     } vq;
 
-    //block size of the vioblk device
+    //logical block size of the vioblk device
     uint32_t blksz;
-    //char buf[];
+
+    //buffers of 512 bytes for each read or write to block device
+    char read_buf[VIOBLK_BLK_SIZE];
+    char write_buf[VIOBLK_BLK_SIZE];
 
     //I added this condition variable to enable the vioblk to condition wait
     struct condition data_ready;
@@ -130,12 +138,15 @@ void vioblk_attach(volatile struct virtio_mmio_regs * regs, int irqno) {
     //  - VIRTIO_BLK_F_BLK_SIZE and
     //  - VIRTIO_BLK_F_TOPOLOGY.
     
-    //M: Defined variables for features and result of feature negotiation
+    //MP 3.1: Defined variables for features and result of feature negotiation
     virtio_featset_t enabled_features, wanted_features, needed_features;
     int result;
 
-    //M: Signal device that we found a driver
+    //MP 3.1: Signal device that we found a driver
     regs->status |= VIRTIO_STAT_DRIVER;
+
+    // fence o,io
+    __sync_synchronize();
 
     virtio_featset_init(needed_features);
     virtio_featset_add(needed_features, VIRTIO_F_RING_RESET);
@@ -181,10 +192,85 @@ void vioblk_attach(volatile struct virtio_mmio_regs * regs, int irqno) {
     //Connect the iointerface and the io struct in viorng
     ioinit0(&viobdev->io, &viorng_iointf);
 
-    //viobdev->vq.desc->addr = (uint64_t)viobdev->buf;
-    viobdev->vq.desc->len = viobdev->blksz;
-    viobdev->vq.desc->flags = VIRTQ_DESC_F_WRITE;
-    viobdev->vq.desc->next = 0;
+    //Descriptor table defined for read buffer
+    //Driver can read from it, is 512 bytes, and is not indirect
+    viobdev->vq.desc[0].addr = (uint64_t)viobdev->read_buf;
+    viobdev->vq.desc[0].len = VIOBLK_BLK_SIZE;
+    viobdev->vq.desc[0].flags = VIRTQ_DESC_F_WRITE;
+    viobdev->vq.desc[0].next = 1;
 
+    //Descriptor table defined for write buffer
+    //Driver can write to it, is 512 bytes, and is not indirect
+    viobdev->vq.desc[1].addr = (uint64_t)viobdev->write_buf;
+    viobdev->vq.desc[1].len = VIOBLK_BLK_SIZE;
+    viobdev->vq.desc[1].flags = 0;
+    viobdev->vq.desc[1].next = 0;
+
+    //Use virtio_attatch_virtq to attatch virtq_used and virtq_avail structs
+    virtio_attach_virtq(regs, 0, 1, (uint64_t)viobdev->vq.desc, (uint64_t)&viobdev->vq.used, (uint64_t)&viobdev->vq.avail);
+
+    //Register the vioblk device with the device table
+    viobdev->instno = register_device(VIOBLK_NAME, vioblk_open, viobdev);
+
+    regs->status |= VIRTIO_STAT_DRIVER_OK;
+
+    //           fence o,oi
+    __sync_synchronize();
+
+}
+
+int vioblk_open(struct io ** ioptr, void * aux) {
+    //Check for NULL pointers
+    if(ioptr == NULL || aux == NULL){
+        return -ENOTSUP;
+    }
+
+    struct vioblk_device * const viobdev = aux;
+
+    //If this device is already open, don't open again
+    if (iorefcnt(&viobdev->io) != 0){
+        return -EBUSY;
+    }
+
+    //Reset the ring buffers for the avail queue
+    viobdev->vq.avail.idx = 0;
+
+    //Initialize the condition variable for the vioblk device
+    condition_init(&viobdev->data_ready, NULL);
+
+    //Enables the vioblk device as a PLIC source
+    enable_intr_source(viobdev->irqno, VIOBLK_INTR_PRIO, &vioblk_isr, viobdev);
+
+    //Enables the used and avail queues for use
+    virtio_enable_virtq(viobdev->regs, 0);
+
+    //Provide VIOBLK Device ref for system access
+    *ioptr = ioaddref(&viobdev->io);
+    
+    return 0;
+}
+
+void vioblk_close(struct io * io) {
+    //Check for NULL pointers
+    if(io == NULL){
+        return;
+    }
+
+    //Gets the viorng device pointer from offsetof() io pointer
+    struct vioblk_device * const viobdev = (void*)io - offsetof(struct vioblk_device, io);
+
+    //Make sure no references to the VIOBLK device left
+    assert(iorefcnt(io) == 0);
+
+    //Reset the ring buffer for the avail queue
+    viobdev->vq.avail.idx = 0;
+
+    //Reset the virtqueue
+    virtio_reset_virtq(viobdev->regs, 0);
+
+    //Disable PLIC Interrupts for the virtqueue
+    disable_intr_source(viobdev->irqno);
+
+    return;
 
 }
