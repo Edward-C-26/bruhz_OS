@@ -39,7 +39,7 @@ endif
 
 all: $(ALL_TARGETS)
 
-hello: $(ULIB_OBJS) hello.o | bin
+hello.elf: $(ULIB_OBJS) hello.o | bin
 	$(LD) -T $(ULIB_LD) -o bin/$@ $^
 
 bin: 
@@ -47,3 +47,6 @@ bin:
 
 clean:
 	rm -rf *.o *.elf *.asm
+
+testing: $(ULIB_OBJS) testing.o | bin
+	$(LD) -T $(ULIB_LD) -o bin/$@ $^

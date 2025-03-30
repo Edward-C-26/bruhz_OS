@@ -81,14 +81,6 @@ struct thread {
     struct lock * lock_list;    //MP 3.1: Linked list of locks held by thread
 };
 
-//MP3.1 Create lock struct
-struct lock {
-    struct condition released;
-    struct thread * owner;
-    struct lock * next;
-    uint16_t wait_num;
-    uint16_t claim_count;
-};
 
 // INTERNAL MACRO DEFINITIONS
 // 

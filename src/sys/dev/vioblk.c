@@ -61,6 +61,17 @@
 #define VIRTIO_BLK_F_DISCARD        13
 #define VIRTIO_BLK_F_WRITE_ZEROES   14
 
+//MP3.1: Request types for the virtio block request struct
+#define VIRTIO_BLK_T_IN             0
+#define VIRTIO_BLK_T_OUT            1
+#define VIRTIO_BLK_T_FLUSH          4
+#define VIRTIO_BLK_T_GET_ID         8
+#define VIRTIO_BLK_T_GET_LIFETIME   10
+#define VIRTIO_BLK_T_DISCARD        11
+#define VIRTIO_BLK_T_WRITE_ZEROES   13
+#define VIRTIO_BLK_T_SECURE_ERASE   14
+
+
 //MP3.1: INTERNAL TYPE DEFINTITIONS
 //Create a struct for the vio block device, contains mmio regs, interupt request number
 //instance number, io, 
@@ -97,8 +108,20 @@ struct vioblk_device {
     char read_buf[VIOBLK_BLK_SIZE];
     char write_buf[VIOBLK_BLK_SIZE];
 
-    //I added this condition variable to enable the vioblk to condition wait
+    //I added this condition variable to enable the vioblk driver to condition wait
     struct condition data_ready;
+
+    //I added a lock so that only one driver in all threads can access the device at once
+    struct lock using_lock;
+};
+
+//MP3.1: this struct is passed to the virtqueue by the driver
+struct virtio_blk_req{
+    uint32_t type;      //Request type
+    uint32_t reserved;
+    uint64_t sector;    //Offset to be multiplied by 512 to determine where reads and writes occur
+    uint8_t data[VIOBLK_BLK_SIZE];
+    uint8_t status;
 };
 
 // INTERNAL FUNCTION DECLARATIONS
@@ -197,7 +220,7 @@ void vioblk_attach(volatile struct virtio_mmio_regs * regs, int irqno) {
     viobdev->vq.desc[0].addr = (uint64_t)viobdev->read_buf;
     viobdev->vq.desc[0].len = VIOBLK_BLK_SIZE;
     viobdev->vq.desc[0].flags = VIRTQ_DESC_F_WRITE;
-    viobdev->vq.desc[0].next = 1;
+    viobdev->vq.desc[0].next = 0;
 
     //Descriptor table defined for write buffer
     //Driver can write to it, is 512 bytes, and is not indirect
@@ -238,6 +261,9 @@ int vioblk_open(struct io ** ioptr, void * aux) {
     //Initialize the condition variable for the vioblk device
     condition_init(&viobdev->data_ready, NULL);
 
+    //Initialize the lock to determine if vioblk device is in use
+    lock_init(&viobdev->using_lock);
+
     //Enables the vioblk device as a PLIC source
     enable_intr_source(viobdev->irqno, VIOBLK_INTR_PRIO, &vioblk_isr, viobdev);
 
@@ -272,5 +298,27 @@ void vioblk_close(struct io * io) {
     disable_intr_source(viobdev->irqno);
 
     return;
+
+}
+
+long vioblk_readat (struct io * io, unsigned long long pos, void * buf, long bufsz){
+    //Check for NULL pointers
+    if(io == NULL || buf == NULL){
+        return -ENOTSUP;
+    }
+
+    //Check if bufsz < 0, return if so
+    if(bufsz < 0){
+        return -ENOTSUP;
+    }
+
+    //Get pointer to viorng device using io pointer and offsetof() function
+    struct viorng_device * const viobdev = (void*)io - offsetof(struct vioblk_device, io);
+
+    //Track number of elements read
+    long read = 0;
+
+    
+
 
 }
