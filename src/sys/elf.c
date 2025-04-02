@@ -183,21 +183,17 @@ int elf_load(struct io * elfio, void (**eptr)(void)) {
                     return -EINVAL; // invalid memory range
                 }
 
-                // allocate memory for segment
-                void* segment_memory = kmalloc(phdr.p_memsz);
-
-                // read segment data from program header
-                long read_result = ioreadat(elfio, phdr.p_offset, segment_memory, phdr.p_filesz);
+                // read segment data from program header to virtual address
+                long read_result = ioreadat(elfio, phdr.p_offset, phdr.p_vaddr, phdr.p_filesz);
                 // check if reading data failed
                 if(read_result != phdr.p_filesz) {
                     kfree(program_headers);
-                    kfree(segment_memory);
                     return -EIO; // I/O error
                 }
 
                 // zero fill remaining memory
                 if(phdr.p_memsz > phdr.p_filesz) {
-                    memset(segment_memory + phdr.p_filesz, 0, phdr.p_memsz - phdr.p_filesz);
+                    memset(phdr.p_vaddr + phdr.p_filesz, 0, phdr.p_memsz - phdr.p_filesz);
                 }
 
                 // no memory permissions done
