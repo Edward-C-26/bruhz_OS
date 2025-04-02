@@ -98,7 +98,7 @@ struct vioblk_device {
         // The first descriptor is a regular descriptor and is the one used in
         // the avail and used rings.
 
-        struct virtq_desc desc[2];
+        struct virtq_desc desc[1];
     } vq;
 
     //logical block size of the vioblk device
@@ -235,6 +235,7 @@ void vioblk_attach(volatile struct virtio_mmio_regs * regs, int irqno) {
     //Register the vioblk device with the device table
     viobdev->instno = register_device(VIOBLK_NAME, vioblk_open, viobdev);
 
+    //Signal that driver is attatched and ready to open
     regs->status |= VIRTIO_STAT_DRIVER_OK;
 
     //           fence o,oi
@@ -258,10 +259,8 @@ int vioblk_open(struct io ** ioptr, void * aux) {
     //Reset the ring buffers for the avail queue
     viobdev->vq.avail.idx = 0;
 
-    //Initialize the condition variable for the vioblk device
+    //Initialize the condition variable and lock for the vioblk device
     condition_init(&viobdev->data_ready, NULL);
-
-    //Initialize the lock to determine if vioblk device is in use
     lock_init(&viobdev->using_lock);
 
     //Enables the vioblk device as a PLIC source
@@ -270,7 +269,7 @@ int vioblk_open(struct io ** ioptr, void * aux) {
     //Enables the used and avail queues for use
     virtio_enable_virtq(viobdev->regs, 0);
 
-    //Provide VIOBLK Device ref for system access
+    //Provide VIOBLK Device ref for system access 
     *ioptr = ioaddref(&viobdev->io);
     
     return 0;
@@ -313,12 +312,23 @@ long vioblk_readat (struct io * io, unsigned long long pos, void * buf, long buf
     }
 
     //Get pointer to viorng device using io pointer and offsetof() function
-    struct viorng_device * const viobdev = (void*)io - offsetof(struct vioblk_device, io);
+    struct vioblk_device * const viobdev = (void*)io - offsetof(struct vioblk_device, io);
 
     //Track number of elements read
     long read = 0;
 
-    
+    //Adjust block memory access pos to be divisible by blksize and 
+    //adjust memory access size to be divisible by blksize
+    unsigned long long newpos = (pos/viobdev->blksz)*viobdev->blksz;
+    long newsz = (pos-newpos) + bufsz;
+    if(newsz%viobdev->blksz != 0){
+        newsz = ((newsz/viobdev->blksz)+1) * viobdev->blksz;
+    }
+
+    //Request newsz/viobdev->blksz blocks from memory and transcribe each to buf
+    for(int i = 0; i < newsz/viobdev->blksz; i++){
+        
+    }
 
 
 }
