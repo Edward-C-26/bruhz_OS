@@ -240,7 +240,7 @@ void vioblk_attach(volatile struct virtio_mmio_regs * regs, int irqno) {
 
     //Indirect descriptor table entry defined for read buffer
     //Driver can read from it, is 512 bytes, and is not indirect
-    viobdev->indesc[1].addr = NULL;
+    viobdev->indesc[1].addr = (uint64_t)NULL;
     viobdev->indesc[1].len = VIOBLK_BLK_SIZE;
     viobdev->indesc[1].flags = VIRTQ_DESC_F_WRITE | VIRTQ_DESC_F_NEXT;
     viobdev->indesc[1].next = 2;
@@ -365,7 +365,7 @@ long vioblk_readat(struct io * io, unsigned long long pos, void * buf, long bufs
 
     //Allocate buffer to read from block device and assign its address to read buffer descriptor
     char * read_buf = kcalloc(newsz, sizeof(char));
-    viobdev->indesc[1].addr = read_buf;
+    viobdev->indesc[1].addr = (uint64_t)read_buf;
     viobdev->indesc[1].len = newsz;
     viobdev->indesc[1].flags = VIRTQ_DESC_F_NEXT | VIRTQ_DESC_F_WRITE;
 
@@ -447,7 +447,7 @@ long vioblk_writeat(struct io * io, unsigned long long pos, const void * buf, lo
 
     //Allocate buffer to write to block device and assign its address to write buffer descriptor
     char * wr_buf = kcalloc(newsz, sizeof(char));
-    viobdev->indesc[1].addr = wr_buf;
+    viobdev->indesc[1].addr = (uint64_t)wr_buf;
     viobdev->indesc[1].len = newsz;
     viobdev->indesc[1].flags = VIRTQ_DESC_F_NEXT;
 
