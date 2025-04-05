@@ -184,7 +184,7 @@ int elf_load(struct io * elfio, void (**eptr)(void)) {
                 }
 
                 // read segment data from program header to virtual address
-                long read_result = ioreadat(elfio, phdr.p_offset, phdr.p_vaddr, phdr.p_filesz);
+                long read_result = ioreadat(elfio, phdr.p_offset, (void *)phdr.p_vaddr, phdr.p_filesz);
                 // check if reading data failed
                 if(read_result != phdr.p_filesz) {
                     kfree(program_headers);
@@ -193,7 +193,7 @@ int elf_load(struct io * elfio, void (**eptr)(void)) {
 
                 // zero fill remaining memory
                 if(phdr.p_memsz > phdr.p_filesz) {
-                    memset(phdr.p_vaddr + phdr.p_filesz, 0, phdr.p_memsz - phdr.p_filesz);
+                    memset((void *)(phdr.p_vaddr + phdr.p_filesz), 0, phdr.p_memsz - phdr.p_filesz);
                 }
 
                 // no memory permissions done
