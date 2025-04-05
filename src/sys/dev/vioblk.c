@@ -102,13 +102,17 @@ struct vioblk_device {
     } vq;
 
     //The buffer storing the indirect descriptors
-    struct virtq_desc indesc[4];
+    struct virtq_desc indesc[3];
 
-    //buffer of 16 bytes to store first part of block request
-    char req_info[16];
+    //struct to contain blk device request info
+    struct {
+        uint32_t type;
+        uint32_t reserved;
+        uint64_t sector;
+    }req_info;
 
     //buffer of 1 byte to store status of vioblk request
-    char req_stat[1];
+    uint8_t req_stat[1];
 
     //logical block size of the vioblk device
     uint32_t blksz;
@@ -206,7 +210,7 @@ void vioblk_attach(volatile struct virtio_mmio_regs * regs, int irqno) {
 
     // FIX ME
     //Create io interface for the vioblk device
-    static const struct iointf viorng_iointf = {
+    static const struct iointf vioblk_iointf = {
         .close = &vioblk_close,
         .readat = &vioblk_readat,
         .writeat = &vioblk_writeat,
@@ -218,7 +222,7 @@ void vioblk_attach(volatile struct virtio_mmio_regs * regs, int irqno) {
     viobdev->irqno = irqno;
 
     //Connect the iointerface and the io struct in viorng
-    ioinit0(&viobdev->io, &viorng_iointf);
+    ioinit0(&viobdev->io, &vioblk_iointf);
 
     //Initialize indirect descriptor table in descriptor ring
     //Has four entries that make up a vioblk request
@@ -229,31 +233,25 @@ void vioblk_attach(volatile struct virtio_mmio_regs * regs, int irqno) {
 
     //Indirect descriptor table entry defined for request information
     //Driver can write to it, and it contains 16 bytes
-    viobdev->indesc[0].addr = (uint64_t)viobdev->req_info;
+    viobdev->indesc[0].addr = (uint64_t)&viobdev->req_info;
     viobdev->indesc[0].len = 16;
-    viobdev->indesc[0].flags = 0;
+    viobdev->indesc[0].flags = VIRTQ_DESC_F_NEXT;
     viobdev->indesc[0].next = 1;
 
     //Indirect descriptor table entry defined for read buffer
     //Driver can read from it, is 512 bytes, and is not indirect
     viobdev->indesc[1].addr = NULL;
     viobdev->indesc[1].len = VIOBLK_BLK_SIZE;
-    viobdev->indesc[1].flags = VIRTQ_DESC_F_WRITE;
-    viobdev->indesc[1].next = 3;
+    viobdev->indesc[1].flags = VIRTQ_DESC_F_WRITE | VIRTQ_DESC_F_NEXT;
+    viobdev->indesc[1].next = 2;
 
-    //Indirect descriptor table entry defined for write buffer
-    //Driver can write to it, is 512 bytes, and is not indirect
-    viobdev->indesc[2].addr = NULL;
-    viobdev->indesc[2].len = VIOBLK_BLK_SIZE;
-    viobdev->indesc[2].flags = 0;
-    viobdev->indesc[2].next = 3;
-
-    //Indirect descriptor table entry defined for request status
+   //Indirect descriptor table entry defined for request status
     //Driver can read from it, and it contains 1 byte
-    viobdev->indesc[3].addr = (uint64_t)viobdev->req_stat;
-    viobdev->indesc[3].len = 1;
-    viobdev->indesc[3].flags = VIRTQ_DESC_F_WRITE;
-    viobdev->indesc[3].next = 0;
+    viobdev->indesc[2].addr = (uint64_t)viobdev->req_stat;
+    viobdev->indesc[2].len = 1;
+    viobdev->indesc[2].flags = VIRTQ_DESC_F_WRITE;
+    viobdev->indesc[2].next = 0;
+
 
     //Use virtio_attatch_virtq to attatch virtq_used and virtq_avail structs
     virtio_attach_virtq(regs, 0, 1, (uint64_t)viobdev->vq.desc, (uint64_t)&viobdev->vq.used, (uint64_t)&viobdev->vq.avail);
@@ -362,15 +360,14 @@ long vioblk_readat(struct io * io, unsigned long long pos, void * buf, long bufs
     }
 
     //Set request information and next: type and reserved and sector
-    viobdev->req_info[0] = (uint32_t)VIRTIO_BLK_T_IN;
-    viobdev->req_info[4] = (uint32_t)0;
-    viobdev->req_info[8] = (uint64_t)(newpos/viobdev->blksz);
-    viobdev->indesc[0].next = 1;
+    viobdev->req_info.type = VIRTIO_BLK_T_IN;
+    viobdev->req_info.sector = (newpos/viobdev->blksz);
 
     //Allocate buffer to read from block device and assign its address to read buffer descriptor
     char * read_buf = kcalloc(newsz, sizeof(char));
     viobdev->indesc[1].addr = read_buf;
     viobdev->indesc[1].len = newsz;
+    viobdev->indesc[1].flags = VIRTQ_DESC_F_NEXT | VIRTQ_DESC_F_WRITE;
 
     //Add index of indirect descriptor table buffer to avail ring
     viobdev->vq.last_used_idx = viobdev->vq.used.idx;
@@ -445,15 +442,14 @@ long vioblk_writeat(struct io * io, unsigned long long pos, const void * buf, lo
     }
 
     //Set request information and next: type and reserved and sector
-    viobdev->req_info[0] = (uint32_t)VIRTIO_BLK_T_OUT;
-    viobdev->req_info[4] = (uint32_t)0;
-    viobdev->req_info[8] = (uint64_t)(newpos/viobdev->blksz);
-    viobdev->indesc[0].next = 2;
+    viobdev->req_info.type = VIRTIO_BLK_T_OUT;
+    viobdev->req_info.sector = (newpos/viobdev->blksz);
 
     //Allocate buffer to write to block device and assign its address to write buffer descriptor
     char * wr_buf = kcalloc(newsz, sizeof(char));
-    viobdev->indesc[2].addr = wr_buf;
-    viobdev->indesc[2].len = newsz;
+    viobdev->indesc[1].addr = wr_buf;
+    viobdev->indesc[1].len = newsz;
+    viobdev->indesc[1].flags = VIRTQ_DESC_F_NEXT;
 
     //Find the offset from the blocks written to the buffer, copy buffer data to write buffer
     //If vioblk read size was truncated return the truncated size

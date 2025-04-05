@@ -50,6 +50,13 @@ void main(void) {
 
     //TODO: Add other devices from main.c once we implement them
 
+    //Open our vioblk device
+    result = open_device("vioblk", 0, &blkio);
+    if (result < 0) {
+        kprintf("Error: %d\n", result);
+        panic("Failed to open vioblk\n");
+    }
+
     //Open our uart device
     result = open_device("uart", 1, &termio);
     if (result < 0) {
@@ -59,15 +66,21 @@ void main(void) {
 
     //Testing: create memory io interface at blob start for size of blob
     struct io *memio = create_memory_io(_kimg_blob_start, (size_t)_kimg_blob_end - (size_t)_kimg_blob_start);
-    //char * readbuf; //each address is a byte, equivalent to char
-    //readbuf = kmalloc((size_t)_kimg_blob_end - (size_t)_kimg_blob_start);
-    //long result_mior = ioreadat(memio, 0, readbuf, (size_t)_kimg_blob_end - (size_t)_kimg_blob_start);
+    char * readbuf; //each address is a byte, equivalent to char
+    readbuf = kmalloc((size_t)_kimg_blob_end - (size_t)_kimg_blob_start);
+    long result_mior = ioreadat(memio, 0, readbuf, (size_t)_kimg_blob_end - (size_t)_kimg_blob_start);
     //kprintf("Read Result: %s\n", readbuf);
     
     //Test ELF load on hello.o file renamed to blob.raw
-    void(*start_addr)() = NULL;
-    elf_load(memio, &start_addr);
+    //void(*start_addr)() = NULL;
+    //elf_load(memio, &start_addr);
 
-    start_addr(termio);
+    //start_addr(termio);
+    kprintf("Read Result: %s\n", readbuf);
+    result = iowriteat(blkio, 0, readbuf, 512);
+    int new_result = ioreadat(blkio, 0, readbuf, 512);
+    kprintf("Read Result: %s\n", readbuf);
+    kprintf("%d %d", result, new_result);
+
 
 }
