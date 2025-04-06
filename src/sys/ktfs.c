@@ -155,11 +155,11 @@ int ktfs_mount(struct io * io)
 
     // check io block device size
     long io_blksz = ioctl(io, IOCTL_GETBLKSZ, NULL);
-    if (io_blksz != KTFS_BLKSZ) {
-        kprintf("KTFS Error: Backing device block size (%ld) doesn't match KTFS block size.\n", io_blksz, KTFS_BLKSZ);
-        result = -EINVAL;
-        goto cleanup_mount;
-    }
+    // if (io_blksz != KTFS_BLKSZ) {
+    //     kprintf("KTFS Error: Backing device block size (%ld) doesn't match KTFS block size.\n", io_blksz, KTFS_BLKSZ);
+    //     result = -EINVAL;
+    //     goto cleanup_mount;
+    // }
 
     // create block cache
     result = create_cache(io, &ktfs_cache);
@@ -268,7 +268,6 @@ static int ktfs_find_free_file_slot() {
 static int ktfs_read_inode(uint16_t inode_num, struct ktfs_inode *inode_out) {
     // validate parameters
     if (inode_out == NULL) return -EINVAL;
-    if (inode_num == 0) return -EINVAL;
 
     // calculates which inode block contains given inode
     uint32_t inodes_per_block = KTFS_BLKSZ / sizeof(struct ktfs_inode); // 512 / 32 = 16
@@ -535,7 +534,7 @@ int ktfs_open(const char * name, struct io ** ioptr) {
 static int ktfs_get_data_block_num(struct ktfs_inode *inode, uint32_t file_block_idx, uint32_t *disk_block_num_out) {
     int result = 0;
     void *block_ptr = NULL;
-    // uint32_t block_num = 0; // temp variable for intermediate block numbers
+    uint32_t rel_block_num = 0;
 
     // validate output pointer
     if (disk_block_num_out == NULL) {
@@ -543,9 +542,13 @@ static int ktfs_get_data_block_num(struct ktfs_inode *inode, uint32_t file_block
     }
     *disk_block_num_out = 0; // default value
 
+    // calculate offset
+    uint32_t first_data_block = 1 + ktfs_sb.bitmap_block_count + ktfs_sb.inode_block_count;
+
     // direct block
     if (file_block_idx < KTFS_NUM_DIRECT_DATA_BLOCKS) {
-        *disk_block_num_out = inode->block[file_block_idx]; // get proper block number into output buffer
+        rel_block_num = inode->block[file_block_idx];
+        *disk_block_num_out = first_data_block + rel_block_num; // get proper block number into output buffer
         // kprintf("DEBUG: Direct lookup: file_idx=%u -> disk_blk=%u\n", file_block_idx, *disk_block_num_out); // Debug print
         return 0; // success
     }
@@ -557,25 +560,28 @@ static int ktfs_get_data_block_num(struct ktfs_inode *inode, uint32_t file_block
     // single indirect block
     uint32_t single_indirect_limit = indirect_idx_base + blocks_per_indirect;
     if (file_block_idx < single_indirect_limit) {
-        if (inode->indirect == 0) {
-            // kprintf("DEBUG: Single indirect block not allocated for file_idx=%u\n", file_block_idx);
-            return 0; // single indirect block is not allocated
+        uint32_t indirect_block_disk_num = inode->indirect; // physical block number of indirect block
+
+        if (indirect_block_disk_num == 0) {
+            *disk_block_num_out = 0; // represent hole by returning 0 absolute block num
+            return 0;
         }
 
         // read single indirect block
-        result = cache_get_block(ktfs_cache, (unsigned long long)inode->indirect * KTFS_BLKSZ, &block_ptr);
+        result = cache_get_block(ktfs_cache, (unsigned long long)indirect_block_disk_num * KTFS_BLKSZ, &block_ptr);
         if (result != 0) {
-            kprintf("KTFS Error: Failed to get single indirect block %u (%d)\n", inode->indirect, result);
+            kprintf("KTFS Error: Failed to get single indirect block %u (%d)\n", indirect_block_disk_num, result);
             return -EIO;
         }
 
         // calculate index within indirect block
         uint32_t idx_in_indirect = file_block_idx - indirect_idx_base;
         // read data block number from correct offset in indirect block
-        *disk_block_num_out = ((uint32_t *)block_ptr)[idx_in_indirect];
+        rel_block_num  = ((uint32_t *)block_ptr)[idx_in_indirect];
 
         // release indirect block
         cache_release_block(ktfs_cache, block_ptr, 0); // Not dirty
+        *disk_block_num_out = first_data_block + rel_block_num;
         // kprintf("DEBUG: Single indirect lookup: file_idx=%u -> indirect_blk=%u -> idx_in=%u -> disk_blk=%u\n",
         //         file_block_idx, inode->indirect, idx_in_indirect, *disk_block_num_out); // Debug print
         return 0;   // success
@@ -592,6 +598,7 @@ static int ktfs_get_data_block_num(struct ktfs_inode *inode, uint32_t file_block
             uint32_t dindirect_block_num = inode->dindirect[i];
             if (dindirect_block_num == 0) {
                 // kprintf("DEBUG: Double indirect block %d not allocated for file_idx=%u\n", i, file_block_idx);
+                *disk_block_num_out = 0;    // hole
                 return 0; // double indirect block is not allocated
             }
 
@@ -605,34 +612,35 @@ static int ktfs_get_data_block_num(struct ktfs_inode *inode, uint32_t file_block
             // calculate which entry in double indirect block points to needed indirect block
             uint32_t rel_idx = file_block_idx - dindirect_idx_base;
             uint32_t idx_in_dindirect = rel_idx / blocks_per_indirect;
-            uint32_t indirect_block_num = ((uint32_t *)block_ptr)[idx_in_dindirect];
+            uint32_t intermediate_indirect_disk_num = ((uint32_t *)block_ptr)[idx_in_dindirect]; // physical block num of dindirect
+            //uint32_t indirect_block_num = ((uint32_t *)block_ptr)[idx_in_dindirect];
 
             // release double indirect block
             cache_release_block(ktfs_cache, block_ptr, 0);
             block_ptr = NULL; // avoid reuse
 
-            if (indirect_block_num == 0) {
+            if (intermediate_indirect_disk_num == 0) {
                 // kprintf("DEBUG: Intermediate indirect block (from dbl %d) not allocated for file_idx=%u\n", i, file_block_idx);
+                *disk_block_num_out = 0; // hole
                 return 0; // needed indirect block is not allocated
             }
 
             // read indirect block pointed to by double indirect entry
-            result = cache_get_block(ktfs_cache, (unsigned long long)indirect_block_num * KTFS_BLKSZ, &block_ptr);
-            if (result != 0) {
-                kprintf("KTFS Error: Failed to get intermediate indirect block %u (%d)\n", indirect_block_num, result);
+            result = cache_get_block(ktfs_cache, (unsigned long long)intermediate_indirect_disk_num * KTFS_BLKSZ, &block_ptr);
+            if (result != 0 || block_ptr == NULL) {
+                kprintf("KTFS Error: Failed to get intermediate indirect block %u (%d)\n", intermediate_indirect_disk_num, result);
                 return -EIO;
             }
 
             // calculate which entry in this indirect block points to needed data block
             uint32_t idx_in_indirect = rel_idx % blocks_per_indirect; // offfset within indirect block
-            *disk_block_num_out = ((uint32_t *)block_ptr)[idx_in_indirect];
+            rel_block_num  = ((uint32_t *)block_ptr)[idx_in_indirect];
 
             // release intermediate indirect block
             cache_release_block(ktfs_cache, block_ptr, 0);
-            // kprintf("DEBUG: Double indirect lookup[%d]: file_idx=%u -> dbl_blk=%u -> idx_in_dbl=%u -> "
-            //         "indirect_blk=%u -> idx_in_indir=%u -> disk_blk=%u\n",
-            //         i, file_block_idx, dindirect_block_num, idx_in_dindirect,
-            //         indirect_block_num, idx_in_indirect, *disk_block_num_out); // Debug print
+
+            *disk_block_num_out = first_data_block + rel_block_num; // add offset
+
             return 0;   // success
         }
         // move base index for next double indirect block

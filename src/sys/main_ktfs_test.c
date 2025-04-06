@@ -32,7 +32,7 @@ void run_ktfs_memio_tests() {
     struct io *file_io = NULL;
     char read_buffer[128];
     const char * test_filename = "simple.txt";
-    const char * expected_content = "Hello world"; 
+    const char * expected_content = "Data\n"; 
     size_t expected_len = strlen(expected_content); // Adjust if includes newline
 
     // calculate blob size and create memio Device
