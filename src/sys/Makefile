@@ -59,6 +59,31 @@ OBJS = \
 	dev/vioblk.o \
 	dev/rtc.o \
 	dev/uart.o \
+
+KTFS_TEST_OBJS = \
+	assert.o \
+	console.o \
+	cache.o \
+	thread.o \
+	device.o \
+	elf.o \
+	error.o \
+	excp.o \
+	heap0.o \
+	intr.o \
+	io.o \
+	plic.o \
+	see.o \
+	start.o \
+	string.o \
+	timer.o \
+	trap.o \
+	ktfs.o \
+	thrasm.o \
+	dev/viorng.o \
+	dev/virtio.o \
+	dev/rtc.o \
+	dev/uart.o \
 	
 
 CFLAGS = -Wall -Werror=implicit-function-declaration
@@ -120,7 +145,8 @@ blob.o:
 clean:
 	rm -rf *.o dev/*.o test/*.o demo/*.o *.elf
 
-kernel_test.elf: $(T_OBJS) main_tests.o blob.o
+
+kernel_test.elf: $(KTFS_TEST_OBJS) main_ktfs_test.o blob.o
 	$(LD) $(LDFLAGS) -T kernel.ld -o $@ $^
 
 run_test: kernel_test.elf
