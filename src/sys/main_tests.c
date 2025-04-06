@@ -57,6 +57,13 @@ void main(void) {
         panic("Failed to open vioblk\n");
     }
 
+    //Mount the filesystem with the vioblk device as backing device
+    result = fsmount(blkio);
+    if (result < 0) {
+        kprintf("Error: %d\n", result);
+        panic("Failed to mount filesystem\n");
+    }
+
     //Open our uart device
     result = open_device("uart", 1, &termio);
     if (result < 0) {
@@ -65,10 +72,11 @@ void main(void) {
     }
 
     //Testing: create memory io interface at blob start for size of blob
-    struct io *memio = create_memory_io(_kimg_blob_start, (size_t)_kimg_blob_end - (size_t)_kimg_blob_start);
-    char * readbuf; //each address is a byte, equivalent to char
-    readbuf = kmalloc((size_t)_kimg_blob_end - (size_t)_kimg_blob_start);
-    long result_mior = ioreadat(memio, 0, readbuf, (size_t)_kimg_blob_end - (size_t)_kimg_blob_start);
+
+    //struct io *memio = create_memory_io(_kimg_blob_start, (size_t)_kimg_blob_end - (size_t)_kimg_blob_start);
+    //char * readbuf; //each address is a byte, equivalent to char
+    //readbuf = kmalloc((size_t)_kimg_blob_end - (size_t)_kimg_blob_start);
+    //long result_mior = ioreadat(memio, 0, readbuf, (size_t)_kimg_blob_end - (size_t)_kimg_blob_start);
     //kprintf("Read Result: %s\n", readbuf);
     
     //Test ELF load on hello.o file renamed to blob.raw
@@ -76,11 +84,35 @@ void main(void) {
     //elf_load(memio, &start_addr);
 
     //start_addr(termio);
-    kprintf("Read Result: %s\n", readbuf);
-    result = iowriteat(blkio, 0, readbuf, 512);
-    int new_result = ioreadat(blkio, 0, readbuf, 512);
-    kprintf("Read Result: %s\n", readbuf);
-    kprintf("%d %d", result, new_result);
 
+
+
+    //VIOBLK Testing
+
+    //char * test_write = "DoesVioblkWorkCorrectly?";
+    //kprintf("Read Result: %s\n", readbuf);
+    //result = iowriteat(blkio, 0, test_write, 512);
+
+    //char * new_readbuf; //each address is a byte, equivalent to char
+    //new_readbuf = kmalloc((size_t)_kimg_blob_end - (size_t)_kimg_blob_start);
+    //new_readbuf = kmalloc(10);
+    //int new_result = ioreadat(blkio, 0, new_readbuf, 512);
+    //kprintf("Write Result: %s\n", new_readbuf);
+    //kprintf("%d %d", result, new_result);
+
+    //kfree(readbuf);
+    //kfree(new_readbuf);
+
+    //int sz = ioctl(blkio, IOCTL_GETBLKSZ, NULL);
+    //kprintf("%d", sz);
+
+
+
+    //KTFS Testing
+    char * new_readbuf = kmalloc(512);
+    int new_result = ioreadat(blkio, 512*5, new_readbuf, 512);
+    kprintf("Bytes Read: %d, Read Result: %u\n", new_result, *new_readbuf);
+    kfree(new_readbuf);
+    
 
 }

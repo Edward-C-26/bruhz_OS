@@ -196,7 +196,7 @@ int ktfs_mount(struct io * io)
 
     // sanity check on superblock variables
     if (ktfs_sb.block_count == 0 || ktfs_sb.bitmap_block_count == 0 ||
-        ktfs_sb.inode_block_count == 0 || ktfs_sb.root_directory_inode == 0 ||
+        ktfs_sb.inode_block_count == 0 || //ktfs_sb.root_directory_inode == 0 ||
         (1 + ktfs_sb.bitmap_block_count + ktfs_sb.inode_block_count) > ktfs_sb.block_count) {
         kprintf("KTFS Error: Invalid superblock values found.\n");
         kprintf("  block_count: %u, bitmap_blocks: %u, inode_blocks: %u, root_inode: %u\n",

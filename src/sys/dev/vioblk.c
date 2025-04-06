@@ -74,7 +74,8 @@
 
 //MP3.1: INTERNAL TYPE DEFINTITIONS
 //Create a struct for the vio block device, contains mmio regs, interupt request number
-//instance number, io, 
+//instance number, io, virtqueue, descriptor table, indirect descriptor table, block size
+//condition variable for data ready, and a lock.
 struct vioblk_device {
     volatile struct virtio_mmio_regs * regs;
     int irqno;
@@ -159,8 +160,18 @@ static void vioblk_isr(int srcno, void * aux);
 // EXPORTED FUNCTION DEFINITIONS
 //
 
-// Attaches a VirtIO block device. Declared and called directly from virtio.c.
+//Inputs: regs - memory mapped registers to be used for the vioblk device
+//        irqno - interrupt request number for the vioblk device
 
+//Outputs: None
+
+//Description: Allocates a vioblk device struct in memory and initializes its member variables. 
+//             Negotiates features of vioblk device and sets the block size
+//             Initializes io interface for vioblk device
+//             Sets up the structure of the indirect descriptor table for vioblk requests
+//             Attaches virtqueue and registers device with device table
+
+//Side Effects: Creates a new vioblk struct and registers it with the device table
 void vioblk_attach(volatile struct virtio_mmio_regs * regs, int irqno) {
 
     // Negotiate features. We need:
@@ -217,11 +228,11 @@ void vioblk_attach(volatile struct virtio_mmio_regs * regs, int irqno) {
         .cntl = &vioblk_cntl
     };
 
-    //Set the registers and irqno of the viorng device
+    //Set the registers and irqno of the vioblk device
     viobdev->regs = regs;
     viobdev->irqno = irqno;
 
-    //Connect the iointerface and the io struct in viorng
+    //Connect the iointerface and the io struct in vioblk
     ioinit0(&viobdev->io, &vioblk_iointf);
 
     //Initialize indirect descriptor table in descriptor ring
@@ -267,6 +278,17 @@ void vioblk_attach(volatile struct virtio_mmio_regs * regs, int irqno) {
 
 }
 
+//Inputs: ioptr - reference for io pointer to opened vioblk block device
+//        aux - pointer to vioblk device to open
+
+//Outputs: 0 if succesful or an error code in unsuccesful
+
+//Description: Checks if the vioblk device is busy and returns error if so
+//             Sets up ring buffer, condition var, lock, virtqueue, and enables vioblk on PLIC
+//             Places a pointer to the bioblk io in *ioptr
+
+//Side Effects: Disables interrupts and puts thread to sleep while waiting for
+//              read data from device. Overwrites data in buf.
 int vioblk_open(struct io ** ioptr, void * aux) {
     //Check for NULL pointers
     if(ioptr == NULL || aux == NULL){
@@ -299,6 +321,14 @@ int vioblk_open(struct io ** ioptr, void * aux) {
     return 0;
 }
 
+//Inputs: io - io pointer to vioblk block device
+
+//Outputs: None
+
+//Description: Checks if there are any references to the vioblk device
+//             If not, resets the ring buffer, virtqueue, and disables vioblk on the PLIC
+
+//Side Effects: Closes the vioblk device with the io pointer passed to the function
 void vioblk_close(struct io * io) {
     //Check for NULL pointers
     if(io == NULL){
@@ -324,6 +354,20 @@ void vioblk_close(struct io * io) {
 
 }
 
+//Inputs: io - io pointer to vioblk block device
+//        pos - starting position of read in vioblk device (in bytes)
+//        buf - pointer to buffer to fill with read data
+//        bufsz - number of bytes to read from vioblk device into buffer
+
+//Outputs: Number of bytes read or an error code
+
+//Description: Reads the blocks containing the bytes requested from memory.
+//             Adjusts the read to be block aligned and within the device capacity.
+//             Copies the requested data from the read blocks to the buffer
+//             Returns the number of bytes read from the device.
+
+//Side Effects: Disables interrupts and puts thread to sleep while waiting for
+//              read data from device. Overwrites data in buf.
 long vioblk_readat(struct io * io, unsigned long long pos, void * buf, long bufsz){
     //Check for NULL pointers
     if(io == NULL || buf == NULL){
@@ -360,14 +404,14 @@ long vioblk_readat(struct io * io, unsigned long long pos, void * buf, long bufs
     }
 
     //Set request information and next: type and reserved and sector
-    viobdev->req_info.type = VIRTIO_BLK_T_IN;
-    viobdev->req_info.sector = (newpos/viobdev->blksz);
+    viobdev->req_info.type = (uint32_t)VIRTIO_BLK_T_IN;
+    viobdev->req_info.sector = (uint64_t)(newpos/viobdev->blksz);
 
     //Allocate buffer to read from block device and assign its address to read buffer descriptor
-    char * read_buf = kcalloc(newsz, sizeof(char));
+    char * read_buf = kmalloc(newsz*sizeof(char));
     viobdev->indesc[1].addr = (uint64_t)read_buf;
-    viobdev->indesc[1].len = newsz;
-    viobdev->indesc[1].flags = VIRTQ_DESC_F_NEXT | VIRTQ_DESC_F_WRITE;
+    viobdev->indesc[1].len = (uint32_t)newsz;
+    viobdev->indesc[1].flags = (uint16_t)(VIRTQ_DESC_F_NEXT | VIRTQ_DESC_F_WRITE);
 
     //Add index of indirect descriptor table buffer to avail ring
     viobdev->vq.last_used_idx = viobdev->vq.used.idx;
@@ -391,7 +435,7 @@ long vioblk_readat(struct io * io, unsigned long long pos, void * buf, long bufs
 
     //Find the offset from the blocks read to the buffer, copy read data to buffer
     //If vioblk read size was truncated return the truncated size
-    unsigned long long offset = pos - newpos;
+    int offset = pos - newpos;
     if(bufsz > newsz){
         memcpy(buf, read_buf+offset, newsz);
         read = newsz;
@@ -406,6 +450,21 @@ long vioblk_readat(struct io * io, unsigned long long pos, void * buf, long bufs
     return read;
 }
 
+//Inputs: io - io pointer to vioblk block device
+//        pos - starting position of write in vioblk device (in bytes)
+//        buf - pointer to buffer cointaining data to write
+//        len - number of bytes to write from buffer to block device
+
+//Outputs: Number of bytes written or an error code
+
+//Description: Writes the requested bytes to the corrsponding location in the block device
+//             Adjusts the write to be block aligned and within the device capacity.
+//             Reads the blocks that will be written to and modifies the necessary bytes.
+//             Copies the requested data from the buffer to the blocks and writes these blocks.
+//             Returns the number of bytes written to the device.
+
+//Side Effects: Disables interrupts and puts thread to sleep while waiting for
+//              write data from device. Overwrites data in block device.
 long vioblk_writeat(struct io * io, unsigned long long pos, const void * buf, long len){
     //Check for NULL pointers
     if(io == NULL || buf == NULL){
@@ -441,15 +500,13 @@ long vioblk_writeat(struct io * io, unsigned long long pos, const void * buf, lo
         newsz = (viobdev->regs->config.blk.capacity - newpos/viobdev->blksz)*(viobdev->blksz);
     }
 
-    //Set request information and next: type and reserved and sector
-    viobdev->req_info.type = VIRTIO_BLK_T_OUT;
-    viobdev->req_info.sector = (newpos/viobdev->blksz);
-
-    //Allocate buffer to write to block device and assign its address to write buffer descriptor
-    char * wr_buf = kcalloc(newsz, sizeof(char));
-    viobdev->indesc[1].addr = (uint64_t)wr_buf;
-    viobdev->indesc[1].len = newsz;
-    viobdev->indesc[1].flags = VIRTQ_DESC_F_NEXT;
+    //Create buffer containing blocks to be modified, 
+    //read blocks from memory to get their initial state and return an error if failed
+    char * wr_buf = kmalloc(newsz*sizeof(char));
+    int rd_res = vioblk_readat(io, newpos, wr_buf, newsz);
+    if(rd_res != newsz){
+        return -ENOTSUP;
+    }
 
     //Find the offset from the blocks written to the buffer, copy buffer data to write buffer
     //If vioblk read size was truncated return the truncated size
@@ -462,6 +519,15 @@ long vioblk_writeat(struct io * io, unsigned long long pos, const void * buf, lo
         memcpy(wr_buf+offset, buf, len);
         written = len;
     }
+
+    //Set request information and next: type and reserved and sector
+    viobdev->req_info.type = VIRTIO_BLK_T_OUT;
+    viobdev->req_info.sector = (newpos/viobdev->blksz);
+
+    //Allocate buffer to write to block device and assign its address to write buffer descriptor
+    viobdev->indesc[1].addr = (uint64_t)wr_buf;
+    viobdev->indesc[1].len = newsz;
+    viobdev->indesc[1].flags = VIRTQ_DESC_F_NEXT;
 
     //Add index of indirect descriptor table buffer to avail ring
     viobdev->vq.last_used_idx = viobdev->vq.used.idx;
@@ -488,6 +554,16 @@ long vioblk_writeat(struct io * io, unsigned long long pos, const void * buf, lo
     return written;
 }
 
+//Inputs: io - io pointer to vioblk block device
+//        cmd - command that determines what the function should return
+//        arg - optional argument to the command (unused for implemented commands)
+
+//Outputs: block size in bytes, capacity in bytes, or an error code if invalid command
+
+//Description: If cmd = GETBLKSZ, return the block size, if cmd = GETEND return the capacity
+//             Return an error code for all other cases
+
+//Side Effects: None
 int vioblk_cntl(struct io * io, int cmd, void * arg){
     //Check for NULL pointer
     if(io == NULL) {
@@ -514,6 +590,15 @@ int vioblk_cntl(struct io * io, int cmd, void * arg){
         return -ENOTSUP;
 }
 
+//Inputs: srcno - source number of device that raised interrupt
+//        aux - pointer to vioblk device that raised interrupt
+
+//Outputs: None
+
+//Description: Writes to vioblk device registers to acknowledge interrupt
+//             Wakes up readat/writeat functions waiting for data_ready by broadcasting it
+
+//Side Effects: Broadcasts data_ready and wakes up threads waiting on it
 void vioblk_isr(int srcno, void * aux){
     //Check for NULL pointers
     if(aux == NULL){
