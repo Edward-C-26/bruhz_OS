@@ -7,6 +7,8 @@
 #ifndef _THREAD_H_
 #define _THREAD_H_
 
+#include <stdint.h>
+
 struct thread; // opaque decl.
 
 struct thread_list {
@@ -24,6 +26,7 @@ struct condition {
 //Contains a counter of the number of threads waiting on the lock and the number
 //of times the owner thread has claimed the lock
 //Also contains a next pointer to create the lock list for each thread
+//MP3.1 Create lock struct
 struct lock {
     struct condition released;
     struct thread * owner;

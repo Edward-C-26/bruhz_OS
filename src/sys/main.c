@@ -14,6 +14,7 @@
 
 #define VIRTIO_MMIO_STEP (VIRTIO1_MMIO_BASE-VIRTIO0_MMIO_BASE)
 extern char _kimg_end[]; 
+
 void main(void) {
     struct io *blkio;
     struct io *termio;
@@ -37,10 +38,12 @@ void main(void) {
     }
 
     result = open_device("vioblk", 0, &blkio);
+    result = 1;
     if (result < 0) {
         kprintf("Error: %d\n", result);
         panic("Failed to open vioblk\n");
     }
+
 
     result = fsmount(blkio);
     if (result < 0) {
@@ -54,11 +57,13 @@ void main(void) {
         panic("Failed to open UART\n");
     }
 
+    
     result = fsopen("trek", &trekio);
     if (result < 0) {
         kprintf("Error: %d\n", result);
         panic("Failed to open trek\n");
     }
+
 
     // TODO:
     // 1. Load the trek file into memory

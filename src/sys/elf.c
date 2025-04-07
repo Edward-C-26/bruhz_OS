@@ -12,6 +12,9 @@
 #include "assert.h"
 #include "error.h"
 
+//M: need heap.h for kmalloc
+#include "heap.h"
+
 #include <stdint.h>
 
 // Offsets into e_ident
@@ -101,13 +104,22 @@ struct elf64_phdr {
 #define  EM_RISCV   243
 
 // Validates an ELF file, then loads ELF file into memory, returning the start of the entry point through eptr. 
+// An executable file using the ELF file format consists of an ELF header, 
+// followed by a program header table or a section header table, or both. 
+// The ELF header is always at offset zero of the file. 
+// The program header table and the section header table's offset in the file are defined in the ELF header. 
+// The two tables describe the rest of the particularities of the file. 
 int elf_load(struct io * elfio, void (**eptr)(void)) {
     // FIX ME
 
     // verify elf file is valid
     //  read header struct
     struct elf64_ehdr elf_header;
-    long read_result = ioread(elfio, &elf_header, sizeof(struct elf64_ehdr));
+    uint64_t segment_start, segment_end;
+
+    //M: vioblk and memio have no read function, must be readat
+    long read_result = ioreadat(elfio, 0, &elf_header, sizeof(struct elf64_ehdr));
+
 
     if (read_result != sizeof(struct elf64_ehdr)) {
         return -EIO;    // error if improper size
@@ -163,25 +175,28 @@ int elf_load(struct io * elfio, void (**eptr)(void)) {
         for(int ph_ind=0; ph_ind < elf_header.e_phnum; ph_ind++) {
             struct elf64_phdr phdr = program_headers[ph_ind];
             if(phdr.p_type == PT_LOAD) {
-                // allocate memory for segment
-                void* segment_memory = kmalloc(phdr.p_memsz);
+                // check if segment in correct memory range
+                segment_start = phdr.p_vaddr;
+                segment_end = phdr.p_vaddr + phdr.p_memsz;
+                if (segment_start < UMEM_START_VMA || segment_end > UMEM_END_VMA) {
+                    kfree(program_headers);
+                    return -EINVAL; // invalid memory range
+                }
 
-                // read segment data from program header
-                long read_result = ioreadat(elfio, phdr.p_offset, segment_memory, phdr.p_filesz);
+                // read segment data from program header to virtual address
+                long read_result = ioreadat(elfio, phdr.p_offset, (void *)phdr.p_vaddr, phdr.p_filesz);
                 // check if reading data failed
                 if(read_result != phdr.p_filesz) {
                     kfree(program_headers);
-                    kfree(segment_memory);
                     return -EIO; // I/O error
                 }
 
                 // zero fill remaining memory
                 if(phdr.p_memsz > phdr.p_filesz) {
-                    memset(segment_memory + phdr.p_filesz, 0, phdr.p_memsz - phdr.p_filesz);
+                    memset((void *)(phdr.p_vaddr + phdr.p_filesz), 0, phdr.p_memsz - phdr.p_filesz);
                 }
 
-                // set memory permissions based on program header.p_flags
-
+                // no memory permissions done
             }
         }
 
@@ -192,7 +207,8 @@ int elf_load(struct io * elfio, void (**eptr)(void)) {
 
     
     // set eptr to entry point address of program
+    *eptr = (void *)elf_header.e_entry;
 
-
-    // return 0 on success, error code on failure
+    // success
+    return 0;
 }

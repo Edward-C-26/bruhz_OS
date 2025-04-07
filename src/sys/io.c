@@ -335,9 +335,8 @@ int memio_cntl(struct io * io, int cmd, void * arg) {
             if (result == 0) {
                 mio->end = *ullarg;
                 return 0;
-            } else {
-                return -ENOTSUP;
             }
+            return -EINVAL;
         case IOCTL_GETBLKSZ:
             return 1;           // block size is 1 byte
         default:
@@ -408,7 +407,7 @@ long seekio_read(struct io * io, void * buf, long bufsz) {
     bufsz &= ~(sio->blksz - 1);
 
     rcnt = ioreadat(sio->bkgio, pos, buf, bufsz);
-    sio->pos = pos + (rcnt < 0) ? 0 : rcnt;
+    sio->pos = pos + ((rcnt < 0) ? 0 : rcnt);
     return rcnt;
 }
 
@@ -447,7 +446,7 @@ long seekio_write(struct io * io, const void * buf, long len) {
     }
 
     wcnt = iowriteat(sio->bkgio, sio->pos, buf, len);
-    sio->pos = pos + (wcnt < 0) ? 0 : wcnt;
+    sio->pos = pos + ((wcnt < 0) ? 0 : wcnt);
     return wcnt;
 }
 
