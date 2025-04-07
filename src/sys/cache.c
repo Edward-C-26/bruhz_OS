@@ -3,7 +3,7 @@
 #include "error.h"
 #include "heap.h"
 #include "console.h"
-#include "dev/vioblk.c"
+#include "vioblk.c"
 #include <stddef.h>
 #include <stdint.h>
 #include <limits.h>
