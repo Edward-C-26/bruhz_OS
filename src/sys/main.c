@@ -21,8 +21,8 @@ void main(void) {
     struct io *trekio;
     int result;
     int i;
-    int tid;
-    void (*exe_entry)(struct io*);
+    //int tid;
+    //void (*exe_entry)(struct io*);
 
     console_init();
     devmgr_init();
@@ -77,19 +77,21 @@ void main(void) {
     //    kprintf("Failed to get Trek File Size");
 
     //Run ELF load on the trek io
+    /*
     elf_load(trekio, &exe_entry);
     if(!result)
         kprintf("Entry pointer to trek: %x", exe_entry);
     else
         kprintf("Failed load ELF for trek");
+    */
 
     // 2. Verify the loading of the file into memory
 
     // 3. Run trek on a new thread
-    tid = thread_spawn("trek", exe_entry, termio);
-    assert(0 < tid);
+    //tid = thread_spawn("trek", exe_entry, termio);
+    //assert(0 < tid);
 
     // 4. Verify that the thread was able to run properly, if it was have the main thread wait for trek to finish
-    thread_join(tid);
-    kprintf("Trek run succesfully");
+    //thread_join(tid);
+    //kprintf("Trek run succesfully");
 }
