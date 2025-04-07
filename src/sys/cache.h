@@ -14,6 +14,7 @@
 #define BLOCK_LOCKED 1
 #define BLOCK_RELEASED 0
 #define CACHE_BLOCKS 64
+#define CACHE_LAST_BLOCK_POS 63
 
 
 struct io; // extern decl.
