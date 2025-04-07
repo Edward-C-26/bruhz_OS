@@ -5,6 +5,7 @@
 #include "console.h"
 #include "vioblk.c"
 #include <stddef.h>
+#include <string.h>
 #include <stdint.h>
 #include <limits.h>
 

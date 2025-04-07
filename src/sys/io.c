@@ -321,7 +321,6 @@ int memio_cntl(struct io * io, int cmd, void * arg) {
     // FIX ME
     struct memio * const mio = (void*)io - offsetof(struct memio, io);
     unsigned long long * ullarg = arg;
-    int result;
 
     switch(cmd) {
         case IOCTL_GETEND:
@@ -331,7 +330,7 @@ int memio_cntl(struct io * io, int cmd, void * arg) {
             }
             return -EINVAL;
         case IOCTL_SETEND:
-            if(ullarg && *ullarg <= mio->size) {    // check if ullarg pointer exists and new end is less than memory size
+            if(ullarg && *ullarg <= mio->size){ //Check if ularg pointer exists and new end is less than mem size
                 mio->size = *ullarg;
                 return 0;
             }

@@ -398,6 +398,7 @@ long vioblk_readat(struct io * io, unsigned long long pos, void * buf, long bufs
     if(total_blocks >= viobdev->regs->config.blk.capacity){
         //If the offset is greater than device size, return an error
         if(newpos/viobdev->blksz >= viobdev->regs->config.blk.capacity){
+            //DEBUG: kprintf("%d, %d", viobdev->regs->config.blk.capacity, newpos/viobdev->blksz);
             return -ENOTSUP;
         }
         newsz = (viobdev->regs->config.blk.capacity - newpos/viobdev->blksz)*(viobdev->blksz);
