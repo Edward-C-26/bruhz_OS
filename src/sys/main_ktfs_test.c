@@ -178,6 +178,11 @@ cleanup:
     kprintf("--- KTFS Tests Finished ---\n");
 }
 
+void run_cache_tests() {
+    kprintf("--- Starting cache Tests ----");
+    
+}
+
 #define VIRTIO_MMIO_STEP (VIRTIO1_MMIO_BASE-VIRTIO0_MMIO_BASE)
 extern char _kimg_end[];
 
@@ -199,6 +204,7 @@ void main(void) {
     rtc_attach((void*)RTC_MMIO_BASE);
 
     // Run the tests
+    run_cache_tests();
     run_ktfs_memio_tests();
 
     // Halt or enter main loop after tests

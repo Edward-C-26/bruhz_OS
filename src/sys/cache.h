@@ -11,6 +11,10 @@
 
 #define CACHE_CLEAN 0
 #define CACHE_DIRTY 1
+#define BLOCK_LOCKED 1
+#define BLOCK_RELEASED 0
+#define CACHE_BLOCKS 64
+
 
 struct io; // extern decl.
 struct cache; // opaque decl.
