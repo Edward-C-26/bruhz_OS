@@ -331,8 +331,9 @@ int memio_cntl(struct io * io, int cmd, void * arg) {
             }
             return -EINVAL;
         case IOCTL_SETEND:
-            if(ullarg && *ullarg <= mio->size) {    // check if ullarg pointer exists and new end is less than memory size
-                mio->size = *ullarg;
+            result = ioctl(mio->bkgio, IOCTL_SETEND, ullarg);
+            if (result == 0) {
+                mio->end = *ullarg;
                 return 0;
             }
             return -EINVAL;
