@@ -149,7 +149,7 @@ extern void cache_release_block(struct cache * cache, void * pblk, int dirty) {
  */
 extern int cache_flush(struct cache * cache) {
     for (int i = 0; i < CACHE_BLOCKS; i++) {
-        if (cache->blk_dirty[i] == CACHE_DIRTY) { //  finds any dirty blocks
+        if (cache->blk_dirty[i] == CACHE_DIRTY && cache->blk_locked[i] == BLOCK_RELEASED) { //  finds any dirty blocks
             int error  = iowriteat(cache->bkgio, cache->blk_pos[i], cache->cache_blk[i], CACHE_BLKSZ); // save them to the driver
             if (error < 0) {
                 return error;
