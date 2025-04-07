@@ -122,7 +122,7 @@ struct vioblk_device {
     struct condition data_ready;
 
     //I added a lock so that only one driver in all threads can access the device at once
-    struct lock using_lock;
+    //struct lock using_lock;
 };
 
 //MP3.1: this struct is passed to the virtqueue by the driver
@@ -180,6 +180,11 @@ void vioblk_attach(volatile struct virtio_mmio_regs * regs, int irqno) {
     // We want:
     //  - VIRTIO_BLK_F_BLK_SIZE and
     //  - VIRTIO_BLK_F_TOPOLOGY.
+
+    //Check for null pointer to registers and return if found
+    if(regs == NULL){
+        return;
+    }
     
     //MP 3.1: Defined variables for features and result of feature negotiation
     virtio_featset_t enabled_features, wanted_features, needed_features;
@@ -307,7 +312,7 @@ int vioblk_open(struct io ** ioptr, void * aux) {
 
     //Initialize the condition variable and lock for the vioblk device
     condition_init(&viobdev->data_ready, NULL);
-    lock_init(&viobdev->using_lock);
+    //lock_init(&viobdev->using_lock);
 
     //Enables the vioblk device as a PLIC source
     enable_intr_source(viobdev->irqno, VIOBLK_INTR_PRIO, &vioblk_isr, viobdev);
@@ -389,6 +394,7 @@ long vioblk_readat(struct io * io, unsigned long long pos, void * buf, long bufs
     //adjust memory access size to be divisible by blksize
     unsigned long long newpos = (pos/viobdev->blksz)*viobdev->blksz;
     long newsz = (pos-newpos) + bufsz;
+    long cutsz = bufsz;
     if(newsz%viobdev->blksz != 0){
         newsz = ((newsz/viobdev->blksz)+1) * viobdev->blksz;
     }
@@ -402,6 +408,7 @@ long vioblk_readat(struct io * io, unsigned long long pos, void * buf, long bufs
             return -ENOTSUP;
         }
         newsz = (viobdev->regs->config.blk.capacity - newpos/viobdev->blksz)*(viobdev->blksz);
+        cutsz = (viobdev->regs->config.blk.capacity)*(viobdev->blksz) - pos;
     }
 
     //Set request information and next: type and reserved and sector
@@ -437,9 +444,9 @@ long vioblk_readat(struct io * io, unsigned long long pos, void * buf, long bufs
     //Find the offset from the blocks read to the buffer, copy read data to buffer
     //If vioblk read size was truncated return the truncated size
     int offset = pos - newpos;
-    if(bufsz > newsz){
-        memcpy(buf, read_buf+offset, newsz);
-        read = newsz;
+    if(bufsz > cutsz){
+        memcpy(buf, read_buf+offset, cutsz);
+        read = cutsz;
     }
     else{
         memcpy(buf, read_buf+offset, bufsz);
@@ -487,6 +494,7 @@ long vioblk_writeat(struct io * io, unsigned long long pos, const void * buf, lo
     //adjust memory write size to be divisible by blksize
     unsigned long long newpos = (pos/viobdev->blksz)*viobdev->blksz;
     long newsz = (pos-newpos) + len;
+    long cutsz = len;
     if(newsz%viobdev->blksz != 0){
         newsz = ((newsz/viobdev->blksz)+1) * viobdev->blksz;
     }
@@ -499,6 +507,7 @@ long vioblk_writeat(struct io * io, unsigned long long pos, const void * buf, lo
             return -ENOTSUP;
         }
         newsz = (viobdev->regs->config.blk.capacity - newpos/viobdev->blksz)*(viobdev->blksz);
+        cutsz = (viobdev->regs->config.blk.capacity)*(viobdev->blksz) - pos;
     }
 
     //Create buffer containing blocks to be modified, 
@@ -512,9 +521,9 @@ long vioblk_writeat(struct io * io, unsigned long long pos, const void * buf, lo
     //Find the offset from the blocks written to the buffer, copy buffer data to write buffer
     //If vioblk read size was truncated return the truncated size
     unsigned long long offset = pos - newpos;
-    if(len > newsz){
-        memcpy(wr_buf+offset, buf, newsz);
-        written = newsz;
+    if(len > cutsz){
+        memcpy(wr_buf+offset, buf, cutsz);
+        written = cutsz;
     }
     else{
         memcpy(wr_buf+offset, buf, len);
