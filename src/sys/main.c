@@ -68,9 +68,28 @@ void main(void) {
     // TODO:
     // 1. Load the trek file into memory
 
+    //Read trek file size in bytes
+    //int trek_sz = 0;
+    //result = ioctl(trekio, IOCTL_GETEND, &trek_sz);
+    //if(!result)
+    //    kprintf("Size of Trek File: %u", trek_sz);
+    //else
+    //    kprintf("Failed to get Trek File Size");
+
+    //Run ELF load on the trek io
+    elf_load(trekio, &exe_entry);
+    if(!result)
+        kprintf("Entry pointer to trek: %x", exe_entry);
+    else
+        kprintf("Failed load ELF for trek");
+
     // 2. Verify the loading of the file into memory
 
     // 3. Run trek on a new thread
+    tid = thread_spawn("trek", exe_entry, termio);
+    assert(0 < tid);
 
     // 4. Verify that the thread was able to run properly, if it was have the main thread wait for trek to finish
+    thread_join(tid);
+    kprintf("Trek run succesfully");
 }

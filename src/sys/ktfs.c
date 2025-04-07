@@ -560,7 +560,7 @@ static int ktfs_get_data_block_num(struct ktfs_inode *inode, uint32_t file_block
     // single indirect block
     uint32_t single_indirect_limit = indirect_idx_base + blocks_per_indirect;
     if (file_block_idx < single_indirect_limit) {
-        uint32_t indirect_block_disk_num = inode->indirect; // physical block number of indirect block
+        uint32_t indirect_block_disk_num = inode->indirect + first_data_block; // physical block number of indirect block
 
         if (indirect_block_disk_num == 0) {
             *disk_block_num_out = 0; // represent hole by returning 0 absolute block num
