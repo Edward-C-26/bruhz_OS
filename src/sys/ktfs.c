@@ -154,7 +154,7 @@ int ktfs_mount(struct io * io)
     }
 
     // check io block device size
-    long io_blksz = ioctl(io, IOCTL_GETBLKSZ, NULL);
+    //long io_blksz = ioctl(io, IOCTL_GETBLKSZ, NULL);
     // if (io_blksz != KTFS_BLKSZ) {
     //     kprintf("KTFS Error: Backing device block size (%ld) doesn't match KTFS block size.\n", io_blksz, KTFS_BLKSZ);
     //     result = -EINVAL;
