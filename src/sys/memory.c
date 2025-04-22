@@ -287,13 +287,24 @@ mtag_t clone_active_mspace(void) {
 }
 
 void reset_active_mspace(void) {
+    // TODO
+    // Unmaps and frees all non-global pages from the active memory space.
+    // [0xC000’0000,0x1’0000’0000) are all user spaces
+    mtag_t active_memory_space = active_mspace();
+    
+    unsigned long vp = USER_START;
+    unsigned long size = USER_END - vp;
+    unmap_and_free_range((void *)vp, (size_t)size); // unmap and free non-global pages with existing function
     return; 
 }
 
 mtag_t discard_active_mspace(void) {
-    mtag_t TODO; 
-    TODO = 0;
-    return TODO; 
+    reset_active_mspace();
+
+    mtag_t prev;
+    prev = csrrw_satp(main_mtag);
+    sfence_vma();
+    return prev;
 }
 
 // The map_page() function maps a single page into the active address space at
@@ -327,23 +338,87 @@ void unmap_and_free_range(void * vp, size_t size) {
 }
 
 void * alloc_phys_page(void) {
-    return NULL;
+    return alloc_phys_pages(1);
 }
 
 void free_phys_page(void * pp) {
-    return; 
+    return free_phys_pages(pp, 1); 
 }
 
 void * alloc_phys_pages(unsigned int cnt) {
-    return NULL;
+    struct ** page_chunk prev_ptr = &free_chunk_list;
+    struct * page_chunk curr = free_chunk_list;
+    struct * best = NULL;
+    struct ** best_ptr = NULL;
+
+    while (curr != NULL) {
+        if (curr->pagecnt >= cnt && ((best != NULL) || best->pagecnt > curr->pagecnt)) {
+            best = curr;
+            best_ptr = prev_ptr;
+        }
+        curr = curr->next;
+        prev_ptr = &curr->next;
+    }
+
+    if (best == NULL) {
+        return NULL;
+    }
+    
+    if (best->pagecnt > cnt) {
+        struct page_chunk *remain_chunk = (struct page_chunk *)((char *)best + cnt * PAGE_SIZE);
+        remain_chunk->pagecnt = best->pagecnt - cnt;
+        remain_chunk->next = best->next;
+        *best_ptr = remain_chunk;
+    } else {
+        *best_ptr = best->next;
+    }
+
+    return (void *)best;
 }
 
 void free_phys_pages(void * pp, unsigned int cnt) {
-    return; 
+    struct * page_chunk chk = (struct page_chunk *) pp;
+    chk->pagecnt = cnt;
+    chk->next = NULL;
+
+    struct ** page_chunk prev_ptr = &free_chunk_list;
+    struct * page_chunk curr = free_chunk_list;
+
+    while (curr && curr->pagecnt < chk->pagecnt) {
+        prev_ptr = &curr->next;
+        curr = curr->next;
+    }
+
+    chk->next = curr;
+    *prev_ptr = chk;
+
+    // merge with previous chunk if adjacent
+    if (prev_ptr != &free_chunk_list) {
+        struct * page_chunk prev_chunk = *prev_ptr;
+        if ((char*)prev_chunk + prev_chunk->pagecnt * PAGE_SIZE == (char*)chk) {
+            prev_chunk->pagecnt += chk->pagecnt;
+            prev_chunk->next = chk->next;
+            chk = prev_chunk;
+        }
+    }
+
+    // merge with next chunk if adjacent
+    if (chk->next) {
+        if ((char*)chk + chk->pagecnt * PAGE_SIZE == (char*)chk->next) {
+            chk->pagecnt += chk->next->pagecnt;
+            chk->next = chk->next->next;
+        }
+    }
 }
 
 unsigned long free_phys_page_count(void) {
-    return 0;
+    unsigned long num_free_pages = 0;
+    struct page_chunk *curr = free_chunk_list;
+    while (current == NULL) {
+        count += curr->pagecnt;
+        curr = curr->next;
+    }
+    return count;
 }
 
 int handle_umode_page_fault(struct trap_frame * tfr, uintptr_t vma) {
