@@ -1464,8 +1464,7 @@ int ktfs_cntl(struct io *io, int cmd, void *arg) {
         }
         // get logical block size for file I/O
         case IOCTL_GETBLKSZ: {
-            // files are byte-addressable with memio, so the logical block size is 1
-            result = 1;
+            result = KTFS_BLKSZ;
             break;
         }
 
@@ -1787,16 +1786,196 @@ int ktfs_create(const char *name) {
     return 0;
 }
 
+// Inputs:
+//      const char *name: File name
+//
+// Outputs:
+//      int: 0 on success, error code otherwise
+//
+// Description:
+//      Finds file by name, closes all open instances, frees associated data and ptr blocks,
+//      clears and frees inode, removes dentry from root directory, flushes the change to disk.
+//
+// Side Effects:
+//      Modifies inode table, modifies data bitmap and inode bitmap, 
+//      modifies root directory data block, modifies root inode, closes open file descriptor for 
+//      specified file, acquires and releases global lock, flushes cache.
 int ktfs_delete(const char * name) {
-    // int result = 0;
-    // uint16_t inode_num = 0; // inode num of file
-    // struct ktfs_inode inode_to_delete;
-    // struct ktfs_inode root_inode;
-    // uint32_t root_inode_num = 0;
-    // uint32_t first_data_block = 0;
+    int result = 0;
+    uint16_t inode_num = 0; // inode num of file
+    struct ktfs_inode inode_to_delete;
+    struct ktfs_inode root_inode;
+    uint32_t root_inode_num = 0;
+    uint32_t first_data_block = 0;
 
-    // // validation and setup
+    // validation and setup
+    if(!name || *name == '\0') return -EINVAL;
+    if(strchr(name, '/') != NULL) return -EINVAL;
+    if(strlen(name) > KTFS_MAX_FILENAME_LEN) return -EINVAL;
+    if(!ktfs_mounted || ktfs_cache == NULL) return -EIO;
 
+    first_data_block = 1 + ktfs_sb.bitmap_block_count + ktfs_sb.inode_block_count;
+    root_inode_num = ktfs_sb.root_directory_inode;
+
+    // acquire global lock
+    lock_acquire(&ktfs_global_lock);
+
+    // find inode
+    result = ktfs_find_inode_by_name(name, &inode_num);
+    if(result != 0) {
+        if (result == -ENOENT) {
+            kprintf("KTFS Delete: File %s not found for deletion.\n", name);
+        } else {
+            kprintf("KTFS Delete Error: Finding file %s failed.\n", name);
+        }
+        lock_release(&ktfs_global_lock);
+        return result;
+    }
+
+    // don't delete root directory
+    if(inode_num == root_inode_num) {
+        kprintf("KTFS Error: Attempted to delete root directory.\n");
+        lock_release(&ktfs_global_lock);
+        return -EINVAL;
+    }
+
+    // close open file descriptors
+    for(int i=0; i<KTFS_MAX_OPEN_FILES; i++) {
+        struct ktfs_file *kf = &ktfs_open_files[i];
+        lock_acquire(&kf->lock); // acquire file lock
+        if ((kf->flags & KTFS_FILE_IN_USE) && (kf->inode_num == inode_num)) {
+            kf->flags = 0; // mark free
+            kf->io.intf = NULL;
+        }
+        lock_release(&kf->lock); // release file lock
+    }
+
+    // read inode for block ptr
+    result = ktfs_read_inode(inode_num, &inode_to_delete);
+    if(result != 0) {
+        kprintf("KTFS Error: Failed to read inode %u for deleting.\n", inode_num);
+        lock_release(&ktfs_global_lock);
+        return -EIO;
+    }
+
+    // free data blocks and ptr blocks
+    result = ktfs_free_inode_blocks(inode_num, &inode_to_delete);
+    if(result != 0) {
+        kprintf("KTFS Error: Failed to free blocks for inode %u.\n", inode_num);
+        lock_release(&ktfs_global_lock);
+        return -EIO;
+    }
+
+    // clear and free inode
+    memset(&inode_to_delete, 0, sizeof(struct ktfs_inode));
+    
+    result = ktfs_write_inode(inode_num, &inode_to_delete);
+    if(result != 0) {
+        kprintf("KTFS Error: Failed to zero inode %u.\n", inode_num);
+        lock_release(&ktfs_global_lock);
+        return -EIO;
+    }
+    
+    // remove dentry
+    result = ktfs_read_inode(root_inode_num, &root_inode);
+    if(result != 0) {
+        kprintf("KTFS Error: Failed to read root inode %u.\n", root_inode_num);
+        lock_release(&ktfs_global_lock);
+        return -EIO;
+    }
+
+    long found_entry_offset = -1;
+    uint32_t found_entry_block_abs = 0;
+    long last_entry_offset = -1;
+    uint32_t last_entry_block_abs = 0;
+    struct ktfs_dir_entry last_dentry_data; // To store the last entry if needed
+
+    unsigned long long bytes_scanned = 0;
+    unsigned long long current_root_size = root_inode.size;
+
+    // scan for entry to delete and last entry
+    while(bytes_scanned < current_root_size) {
+        uint32_t file_block_idx = (uint32_t)(bytes_scanned / KTFS_BLKSZ);
+        uint32_t offset_in_block = (uint32_t)(bytes_scanned % KTFS_BLKSZ);
+        uint32_t current_dir_block_abs = 0;
+
+        result = ktfs_get_data_block_num(&root_inode, file_block_idx, &current_dir_block_abs);
+        if (result < 0 || current_dir_block_abs == 0) {
+            kprintf("KTFS Error: Failed to retrieve data block num %u.\n", file_block_idx);
+            lock_release(&ktfs_global_lock); 
+            return -EIO;
+        }
+
+        void *dir_block_ptr = NULL;
+        result = cache_get_block(ktfs_cache, (unsigned long long)current_dir_block_abs * KTFS_BLKSZ, &dir_block_ptr);
+        if (result != 0 || dir_block_ptr == NULL) {
+            kprintf("KTFS Error: Failed to retrieve data block inside ktfs_delet().\n");
+            lock_release(&ktfs_global_lock); 
+            return -EIO; 
+        }
+
+        char *entry_ptr = (char*)dir_block_ptr + offset_in_block;
+        char *block_end_ptr = (char*)dir_block_ptr + KTFS_BLKSZ;
+
+        while (entry_ptr < block_end_ptr && bytes_scanned < current_root_size) {
+            struct ktfs_dir_entry *dentry = (struct ktfs_dir_entry *)entry_ptr;
+            long current_entry_offset = bytes_scanned;
+
+            if (dentry->inode == inode_num) { // entry found
+                found_entry_offset = current_entry_offset;
+                found_entry_block_abs = current_dir_block_abs;
+            }
+
+            // check if last entry
+            if (current_entry_offset == (long)(current_root_size - sizeof(struct ktfs_dir_entry))) {
+                last_entry_offset = current_entry_offset;
+                last_entry_block_abs = current_dir_block_abs;
+                memcpy(&last_dentry_data, dentry, sizeof(struct ktfs_dir_entry)); // copy data
+            }
+
+            entry_ptr += sizeof(struct ktfs_dir_entry);
+            bytes_scanned += sizeof(struct ktfs_dir_entry);
+        }
+        cache_release_block(ktfs_cache, dir_block_ptr, 0); // release block
+    }
+
+    // fill in dentry gap if found dentry isn't last one
+    if (found_entry_offset != -1 && found_entry_offset != last_entry_offset) {
+        void *target_block_ptr = NULL;
+        result = cache_get_block(ktfs_cache, (unsigned long long)found_entry_block_abs * KTFS_BLKSZ, &target_block_ptr);
+        if (result != 0 || target_block_ptr == NULL) {
+            kprintf("KTFS Error: Failed to retrieve dentry block.\n");
+            lock_release(&ktfs_global_lock); 
+            return -EIO; 
+        }
+
+        uint32_t target_offset_in_block = (uint32_t)(found_entry_offset % KTFS_BLKSZ);
+        memcpy((char*)target_block_ptr + target_offset_in_block, &last_dentry_data, sizeof(struct ktfs_dir_entry));
+
+        cache_release_block(ktfs_cache, target_block_ptr, 1); // release dirty block
+        target_block_ptr = NULL;
+    } else if(found_entry_offset == -1) {
+        kprintf("KTFS PANIC: Couldn't find dentry for inode %u during delete.\n", inode_num);
+        lock_release(&ktfs_global_lock);
+        return -EIO;
+    }
+
+    // update root inode size
+    root_inode.size -= sizeof(struct ktfs_dir_entry);
+    result = ktfs_write_inode(root_inode_num, &root_inode);
+    if (result != 0) {
+        kprintf("KTFS Error: Failed to write root inode %u size update.\n", root_inode_num);
+        lock_release(&ktfs_global_lock);
+        return -EIO;
+    }
+
+    // flush cache
+    result = cache_flush(ktfs_cache);
+    if(result != 0) kprintf("KTFS Warning: Cache flush failed at end of ktfs_delete().\n");
+
+    lock_release(&ktfs_global_lock);
+
+    return 0;
 }
 
 // Inputs:
