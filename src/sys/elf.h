@@ -8,6 +8,7 @@
 #define _ELF_H_
 
 #include "io.h"
+#include "memory.h"
 
 extern int elf_load(struct io * elfio, void (**eptr)(void));
 
