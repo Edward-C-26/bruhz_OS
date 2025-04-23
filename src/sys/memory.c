@@ -318,7 +318,7 @@ struct pte * help_ptab_walk(uintptr_t vma, int create){
 
     //Use VPN2 of vma to find lvl 1 page subtable ptr
     char * root_page = pageptr(ptab_root->ppn);
-    struct pte * ptab_sub1 = &root_page[sizeof(struct pte) * VPN2(vma)];
+    struct pte * ptab_sub1 = (struct pte*)&root_page[sizeof(struct pte) * VPN2(vma)];
     //If there is no sub1 table, create one
     if(ptab_sub1 == NULL){
         if(!create){
@@ -330,7 +330,7 @@ struct pte * help_ptab_walk(uintptr_t vma, int create){
 
     //Use VPN1 of vma to find lvl 0 page subtable ptr 
     char * sub1_page = pageptr(ptab_sub1->ppn);
-    struct pte * ptab_sub0 = &sub1_page[sizeof(struct pte) * VPN1(vma)];
+    struct pte * ptab_sub0 = (struct pte*)&sub1_page[sizeof(struct pte) * VPN1(vma)];
     //If there is no sub0 table, create one
     if(ptab_sub0 == NULL){
         if(!create){
@@ -342,7 +342,7 @@ struct pte * help_ptab_walk(uintptr_t vma, int create){
 
     //Use VPN0 of vma to find ptr to pte to return
     char * sub0_page = pageptr(ptab_sub0->ppn);
-    struct pte * ptab_vaddr = &sub0_page[sizeof(struct pte) * VPN0(vma)];
+    struct pte * ptab_vaddr = (struct pte*)&sub0_page[sizeof(struct pte) * VPN0(vma)];
 
     return ptab_vaddr;
 }
