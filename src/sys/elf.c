@@ -123,7 +123,7 @@ int elf_load(struct io * elfio, mtag_t mtag, uintptr_t * eptr, uintptr_t * sptr)
     // read and validate elf header
 
     //M: vioblk and memio have no read function, must be readat
-    long read_result = ioreadat(elfio, 0, &elf_header, sizeof(elf_header));
+    read_result = ioreadat(elfio, 0, &elf_header, sizeof(elf_header));
     if (read_result != sizeof(elf_header)) {
         kprintf("ELF Error: Failed to read ELF header.\n");
         return (read_result < 0) ? (int)read_result : -EIO;

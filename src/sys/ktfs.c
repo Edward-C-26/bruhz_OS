@@ -94,7 +94,7 @@ static int find_first_zero_bit(const uint8_t *bitmap_data);
 static int ktfs_set_block_status(uint32_t block_num, int used);
 static int ktfs_set_inode_status(uint16_t inode_num, int used);
 static int ktfs_set_data_block_num(struct ktfs_inode *inode, uint16_t inode_num, uint32_t file_block_idx, uint32_t new_data_block_abs);
-
+static int ktfs_free_inode_blocks(uint16_t inode_num, const struct ktfs_inode *inode);
 
 // IO interace declaration
 static const struct iointf ktfs_file_iointf = {
@@ -2009,6 +2009,142 @@ static int modify_bitmap_bit(uint8_t *bitmap_data, uint32_t bit_index, int set_t
         // bit already in desired state
         return 0;
     }
+}
+
+// Input:
+//      uint16_t inode_num: Inode number for error messages
+//      const struct ktfs_inode *inode: Pointer to inode struct to have blocks freed
+//
+// Outputs:
+//      int: 0 on success, error code otherwise
+//
+// Description:
+//      Frees all data blocks and intermediate pointer blocks associated with an inode
+//
+// Side Effects:
+//      Reads indirect and double indirect blocks with cache, calls ktfs_set_block_status()
+//      to modify bitmap for data and pointer data blocks, calls cache_get_block() and 
+//      cache_release_block()
+static int ktfs_free_inode_blocks(uint16_t inode_num, const struct ktfs_inode *inode) {
+    int result = 0;
+    int final_result = 0;
+    void *block_ptr = NULL;
+    uint32_t first_data_block = 1 + ktfs_sb.bitmap_block_count + ktfs_sb.inode_block_count;
+    uint32_t blocks_per_indirect = KTFS_BLKSZ / sizeof(uint32_t);
+
+    // free dir blocks
+    for (int i = 0; i < KTFS_NUM_DIRECT_DATA_BLOCKS; i++) {
+        if (inode->block[i] != 0) {
+            uint32_t block_to_free_abs = first_data_block + inode->block[i];
+            result = ktfs_set_block_status(block_to_free_abs, 0);
+            if (result != 0) {
+                kprintf("KTFS Error (free_blocks): Failed freeing direct block %u for inode %u.\n", i, inode_num);
+                final_result = result;
+            }
+        }
+    }
+
+    // free indir blocks
+    if (inode->indirect != 0) {
+        uint32_t indirect_block_rel = inode->indirect;
+        uint32_t indirect_block_abs = first_data_block + indirect_block_rel;
+
+        // get indir block
+        result = cache_get_block(ktfs_cache, (unsigned long long)indirect_block_abs * KTFS_BLKSZ, &block_ptr);
+        if (result != 0 || block_ptr == NULL) {
+            kprintf("KTFS Error: Failed get indirect block %u for inode %u.\n", indirect_block_abs, inode_num);
+            final_result = -EIO;
+        } else {
+            //free data blocks pointed to by indirect block
+            uint32_t *ptrs = (uint32_t *)block_ptr;
+            for (uint32_t i = 0; i < blocks_per_indirect; i++) {
+                if (ptrs[i] != 0) {
+                    uint32_t data_block_to_free_abs = first_data_block + ptrs[i];
+                    result = ktfs_set_block_status(data_block_to_free_abs, 0);
+                    if (result != 0) {
+                        kprintf("KTFS Error: Failed freeing data block for inode %u.\n", inode_num);
+                        final_result = result;
+                    }
+                }
+            }
+            cache_release_block(ktfs_cache, block_ptr, 0); // release indirect block
+            block_ptr = NULL;
+        }
+
+        // free indirect block itself
+        result = ktfs_set_block_status(indirect_block_abs, 0);
+        if (result != 0) {
+            kprintf("KTFS Error: Failed freeing indirect block %u for inode %u.\n", indirect_block_abs, inode_num);
+            final_result = result;
+        }
+    }
+
+    // free dindir block
+    uint32_t blocks_per_dindirect_level = blocks_per_indirect;
+    for (int i = 0; i < KTFS_NUM_DINDIRECT_BLOCKS; i++) {
+        if (inode->dindirect[i] != 0) {
+            uint32_t dindirect_block_rel = inode->dindirect[i];
+            uint32_t dindirect_block_abs = first_data_block + dindirect_block_rel;
+
+            // Get top-level dindirect block
+            result = cache_get_block(ktfs_cache, (unsigned long long)dindirect_block_abs * KTFS_BLKSZ, &block_ptr);
+            if (result != 0 || block_ptr == NULL) {
+                kprintf("KTFS Error: Failed get dindirect block %u for inode %u.\n", dindirect_block_abs, inode_num);
+                final_result = -EIO;
+            } else {
+                uint32_t *top_ptrs = (uint32_t *)block_ptr;
+                // go through ptrs to intermediate indirect blocks
+                for (uint32_t j = 0; j < blocks_per_dindirect_level; j++) {
+                    if (top_ptrs[j] != 0) {
+                        uint32_t inter_indirect_rel = top_ptrs[j];
+                        uint32_t inter_indirect_abs = first_data_block + inter_indirect_rel;
+                        void *inter_block_ptr = NULL;
+
+                        // get intermediate indirect block
+                        result = cache_get_block(ktfs_cache, (unsigned long long)inter_indirect_abs * KTFS_BLKSZ, &inter_block_ptr);
+                        if (result != 0 || inter_block_ptr == NULL) {
+                            kprintf("KTFS Error (free_blocks): Failed get inter-indirect block %u for inode %u.\n", inter_indirect_abs, inode_num);
+                            final_result = -EIO;
+                        } else {
+                            uint32_t *inter_pointers = (uint32_t *)inter_block_ptr;
+                            // free data blocks pointed to by intermediate block
+                            for (uint32_t k = 0; k < blocks_per_dindirect_level; k++) {
+                                if (inter_pointers[k] != 0) {
+                                    uint32_t data_block_to_free_abs = first_data_block + inter_pointers[k];
+                                    result = ktfs_set_block_status(data_block_to_free_abs, 0);
+                                    if (result != 0) {
+                                        kprintf("KTFS Error: Failed freeing data block for inode %u.\n", inode_num);
+                                        final_result = result;
+                                    }
+                                }
+                            }
+                            cache_release_block(ktfs_cache, inter_block_ptr, 0); // release intermediate block
+                        }
+
+                        // free intermediate indirect block
+                        result = ktfs_set_block_status(inter_indirect_abs, 0);
+                         if (result != 0) {
+                            kprintf("KTFS Error: Failed to free inter-indirect block %u for inode %u.\n", 
+                                    inter_indirect_abs, inode_num);
+                            final_result = result;
+                         }
+                    } 
+                }
+                cache_release_block(ktfs_cache, block_ptr, 0); // release top level block
+                block_ptr = NULL;
+            }
+
+            // free top level double indirect block
+            result = ktfs_set_block_status(dindirect_block_abs, 0);
+            if (result != 0) {
+                kprintf("KTFS Error (free_blocks): Failed freeing dindirect block %u for inode %u.\n",
+                        dindirect_block_abs, inode_num);
+                final_result = result;
+            }
+        }
+    }
+
+    return final_result;
 }
 
 // Inputs:
