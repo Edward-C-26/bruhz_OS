@@ -89,7 +89,7 @@ static int ktfs_find_inode_by_name(const char *name, uint16_t *inode_num_out);
 static int ktfs_read_inode(uint16_t inode_num, struct ktfs_inode *inode_out);
 static int ktfs_write_inode(uint16_t inode_num, struct ktfs_inode *inode_data);
 static int ktfs_get_data_block_num(struct ktfs_inode *inode, uint32_t file_block_idx, uint32_t *disk_block_num_out);
-static int modify__bitmap_bit(uint8_t *bitmap_data, uint32_t bit_index, int set_to_one);
+static int modify_bitmap_bit(uint8_t *bitmap_data, uint32_t bit_index, int set_to_one);
 static int find_first_zero_bit(const uint8_t *bitmap_data);
 static int ktfs_set_block_status(uint32_t block_num, int used);
 static int ktfs_set_inode_status(uint16_t inode_num, int used);
@@ -1450,7 +1450,7 @@ int ktfs_cntl(struct io *io, int cmd, void *arg) {
                 // update size and write inode after success
                 if(result == 0) {
                     kf->inode.size = new_size;
-                    int write_ret_val = ktfs_write_inode(&kf->inode, &kf->inode);
+                    int write_ret_val = ktfs_write_inode(kf->inode_num, &kf->inode);
                     if(write_ret_val != 0) {
                         kprintf("SETEND Error: Failed to write updated inode %u.\n", kf->inode_num);
                         result = -EIO;
@@ -1806,7 +1806,7 @@ int ktfs_delete(const char * name) {
     struct ktfs_inode inode_to_delete;
     struct ktfs_inode root_inode;
     uint32_t root_inode_num = 0;
-    uint32_t first_data_block = 0;
+    //uint32_t first_data_block = 0;
 
     // validation and setup
     if(!name || *name == '\0') return -EINVAL;
@@ -1814,7 +1814,7 @@ int ktfs_delete(const char * name) {
     if(strlen(name) > KTFS_MAX_FILENAME_LEN) return -EINVAL;
     if(!ktfs_mounted || ktfs_cache == NULL) return -EIO;
 
-    first_data_block = 1 + ktfs_sb.bitmap_block_count + ktfs_sb.inode_block_count;
+    //first_data_block = 1 + ktfs_sb.bitmap_block_count + ktfs_sb.inode_block_count;
     root_inode_num = ktfs_sb.root_directory_inode;
 
     // acquire global lock
@@ -1887,7 +1887,7 @@ int ktfs_delete(const char * name) {
     long found_entry_offset = -1;
     uint32_t found_entry_block_abs = 0;
     long last_entry_offset = -1;
-    uint32_t last_entry_block_abs = 0;
+    //uint32_t last_entry_block_abs = 0;
     struct ktfs_dir_entry last_dentry_data; // To store the last entry if needed
 
     unsigned long long bytes_scanned = 0;
@@ -1929,7 +1929,7 @@ int ktfs_delete(const char * name) {
             // check if last entry
             if (current_entry_offset == (long)(current_root_size - sizeof(struct ktfs_dir_entry))) {
                 last_entry_offset = current_entry_offset;
-                last_entry_block_abs = current_dir_block_abs;
+                //last_entry_block_abs = current_dir_block_abs;
                 memcpy(&last_dentry_data, dentry, sizeof(struct ktfs_dir_entry)); // copy data
             }
 
