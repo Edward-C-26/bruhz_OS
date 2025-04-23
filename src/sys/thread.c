@@ -79,7 +79,7 @@ struct thread {
     struct condition * wait_cond;
     struct condition child_exit;
     struct lock * lock_list;    //MP 3.1: Linked list of locks held by thread
-    struct proc * thrd_proc;    //MP 3.2: pointer to process associated with thread
+    struct process * thrd_proc;    //MP 3.2: pointer to process associated with thread
 };
 
 
