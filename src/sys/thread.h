@@ -148,5 +148,16 @@ extern void lock_acquire(struct lock * lock);
 //and owner keeps control of the lock.
 extern void lock_release(struct lock * lock);
 
+//MP 3.2 Declarations of Process Accomodations
+
+//Returns a pointer to the process struct of a thread's process
+extern struct process * thread_process(int tid);
+
+//Returns a pointer to the process struct of the currently running thread's process
+extern struct process * running_thread_process(void);
+
+//Sets associated process of a thread with id: tid to proc
+void thread_set_process(int tid, struct process * proc);
+
 
 #endif // _THREAD_H_

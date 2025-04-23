@@ -79,6 +79,7 @@ struct thread {
     struct condition * wait_cond;
     struct condition child_exit;
     struct lock * lock_list;    //MP 3.1: Linked list of locks held by thread
+    struct proc * thrd_proc;    //MP 3.2: pointer to process associated with thread
 };
 
 
@@ -734,3 +735,63 @@ void lock_release(struct lock * lock){
     }
     return;
 }
+
+//MP 3.2 Processes
+
+//Inputs: int tid: thread id
+//Ouptuts: struct process *: pointer to associated process of thread
+//Description: Returns a pointer to the associated process of thread with tid
+//             Checks if thread with tid exists and if it has a process, 
+//             returns an error if not
+//Side Effects: None
+struct process * thread_process(int tid){
+    //Get pointer to thread from thread table
+    struct thread * target_thr = thrtab[tid];
+
+    //Check that thread and process are valid, if so return pointer to process
+    if(target_thr == NULL){
+        kprintf("thread_process(): Error, thread %d does not exist in thrtab", tid);
+        return NULL;
+    }
+    if(target_thr->thrd_proc == NULL){
+        kprintf("thread_process(): Error, thread %d has no associated process", tid);
+        return NULL;
+    }
+    return target_thr->thrd_proc;
+}
+
+//Inputs: None
+//Ouptuts: struct process *: pointer to associated process of running thread
+//Description: Returns a pointer to the associated process of running thread
+//             calls thread_process() to do so
+//Side Effects: None
+struct process * running_thread_process(void){
+    //Call thread_process with tid = id of running thread
+    struct process * out =  thread_process(TP->id);
+
+    //Return Error if bad function output and return
+    if(out == NULL){
+        kprintf("running_thread_process(): Error, bad thread_process() output");
+    }
+    return out;
+}
+
+//Inputs: int tid: thread id, struct process * proc: process to set
+//Ouptuts: struct process *: pointer to associated process of thread
+//Description: Returns sets process of thread with tid to proc
+//             Checks if thread with tid exists and returns an error if not
+//Side Effects: Modifies the thread struct
+void thread_set_process(int tid, struct process * proc){
+    //Get pointer to thread from thread table
+    struct thread * target_thr = thrtab[tid];
+
+    //Check that thread is valid, if so set its proc and return
+    if(target_thr == NULL){
+        kprintf("thread_process(): Error, thread %d does not exist in thrtab", tid);
+        return;
+    }
+    target_thr->thrd_proc = proc;
+    return;
+}
+
+
