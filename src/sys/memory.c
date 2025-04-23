@@ -23,6 +23,7 @@
 #include "thread.h"
 #include "process.h"
 #include "error.h"
+#include "memory.h"
 
 // COMPILE-TIME CONFIGURATION
 //
@@ -438,10 +439,10 @@ void free_phys_page(void * pp) {
 }
 
 void * alloc_phys_pages(unsigned int cnt) {
-    struct ** page_chunk prev_ptr = &free_chunk_list;
-    struct * page_chunk curr = free_chunk_list;
-    struct * best = NULL;
-    struct ** best_ptr = NULL;
+    struct page_chunk **prev_ptr = &free_chunk_list;
+    struct page_chunk *curr = free_chunk_list;
+    struct page_chunk *best = NULL;
+    struct page_chunk **best_ptr = NULL;
 
     while (curr != NULL) {
         if (curr->pagecnt >= cnt && ((best != NULL) || best->pagecnt > curr->pagecnt)) {
@@ -469,12 +470,12 @@ void * alloc_phys_pages(unsigned int cnt) {
 }
 
 void free_phys_pages(void * pp, unsigned int cnt) {
-    struct * page_chunk chk = (struct page_chunk *) pp;
+    struct page_chunk *chk = (struct page_chunk *) pp;
     chk->pagecnt = cnt;
     chk->next = NULL;
 
-    struct ** page_chunk prev_ptr = &free_chunk_list;
-    struct * page_chunk curr = free_chunk_list;
+    struct page_chunk **prev_ptr = &free_chunk_list;
+    struct page_chunk *curr = free_chunk_list;
 
     while (curr && curr->pagecnt < chk->pagecnt) {
         prev_ptr = &curr->next;
@@ -486,7 +487,7 @@ void free_phys_pages(void * pp, unsigned int cnt) {
 
     // merge with previous chunk if adjacent
     if (prev_ptr != &free_chunk_list) {
-        struct * page_chunk prev_chunk = *prev_ptr;
+        struct page_chunk *prev_chunk = *prev_ptr;
         if ((char*)prev_chunk + prev_chunk->pagecnt * PAGE_SIZE == (char*)chk) {
             prev_chunk->pagecnt += chk->pagecnt;
             prev_chunk->next = chk->next;
@@ -506,11 +507,11 @@ void free_phys_pages(void * pp, unsigned int cnt) {
 unsigned long free_phys_page_count(void) {
     unsigned long num_free_pages = 0;
     struct page_chunk *curr = free_chunk_list;
-    while (current == NULL) {
-        count += curr->pagecnt;
+    while (curr == NULL) {
+        num_free_pages += curr->pagecnt;
         curr = curr->next;
     }
-    return count;
+    return num_free_pages;
 }
 
 int handle_umode_page_fault(struct trap_frame * tfr, uintptr_t vma) {
