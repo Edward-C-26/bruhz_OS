@@ -70,7 +70,11 @@ int ktfs_mount(struct io * io);
 int ktfs_open(const char * name, struct io ** ioptr);
 void ktfs_close(struct io* io);
 long ktfs_readat(struct io* io, unsigned long long pos, void * buf, long len);
+long ktfs_writeat(struct io* io, unsigned long long pos, const void * buf, long len);
 int ktfs_cntl(struct io *io, int cmd, void *arg);
+
+int ktfs_create(const char* name);
+int ktfs_delete(const char* name);
 
 int ktfs_getblksz(struct ktfs_file *fd);
 int ktfs_getend(struct ktfs_file *fd, void *arg);
@@ -79,9 +83,18 @@ int ktfs_flush(void);
 
 // Helper functions
 static int ktfs_find_free_file_slot();
-static int ktfs_read_inode(uint16_t inode_num, struct ktfs_inode *inode_out);
+static int ktfs_find_free_block(uint32_t *block_num_out);
+static int ktfs_find_free_inode(uint16_t *inode_num_out);
 static int ktfs_find_inode_by_name(const char *name, uint16_t *inode_num_out);
+static int ktfs_read_inode(uint16_t inode_num, struct ktfs_inode *inode_out);
+static int ktfs_write_inode(uint16_t inode_num, struct ktfs_inode *inode_data);
 static int ktfs_get_data_block_num(struct ktfs_inode *inode, uint32_t file_block_idx, uint32_t *disk_block_num_out);
+static int modify__bitmap_bit(uint8_t *bitmap_data, uint32_t bit_index, int set_to_one);
+static int find_first_zero_bit(const uint8_t *bitmap_data);
+static int ktfs_set_block_status(uint32_t block_num, int used);
+static int ktfs_set_inode_status(uint16_t inode_num, int used);
+static int ktfs_set_data_block_num(struct ktfs_inode *inode, uint16_t inode_num, uint32_t file_block_idx, uint32_t new_data_block_abs);
+
 
 // IO interace declaration
 static const struct iointf ktfs_file_iointf = {
@@ -104,6 +117,12 @@ int fsopen(const char * name, struct io ** ioptr)
 
 int fsflush(void)
     __attribute__ ((alias("ktfs_flush")));
+
+int fscreate(const char* name)
+    __attribute__ ((alias("ktfs_create")));
+
+int fsdelete(const char* name)
+    __attribute__ ((alias("ktfs_delete")));
 
 // EXPORTED FUNCTION DEFINITIONS
 //
@@ -548,7 +567,10 @@ static int ktfs_get_data_block_num(struct ktfs_inode *inode, uint32_t file_block
     // direct block
     if (file_block_idx < KTFS_NUM_DIRECT_DATA_BLOCKS) {
         rel_block_num = inode->block[file_block_idx];
-        *disk_block_num_out = first_data_block + rel_block_num; // get proper block number into output buffer
+        // get proper block number into output buffer
+        if(rel_block_num != 0) *disk_block_num_out = first_data_block + rel_block_num;
+        // hole found
+        else *disk_block_num_out = 0;
         // kprintf("DEBUG: Direct lookup: file_idx=%u -> disk_blk=%u\n", file_block_idx, *disk_block_num_out); // Debug print
         return 0; // success
     }
@@ -560,12 +582,14 @@ static int ktfs_get_data_block_num(struct ktfs_inode *inode, uint32_t file_block
     // single indirect block
     uint32_t single_indirect_limit = indirect_idx_base + blocks_per_indirect;
     if (file_block_idx < single_indirect_limit) {
-        uint32_t indirect_block_disk_num = inode->indirect + first_data_block; // physical block number of indirect block
+        uint32_t indirect_block_rel_num = inode->indirect; // physical block number of indirect block
 
-        if (indirect_block_disk_num == 0) {
+        if (indirect_block_rel_num == 0) {
             *disk_block_num_out = 0; // represent hole by returning 0 absolute block num
             return 0;
         }
+
+        uint32_t indirect_block_disk_num = first_data_block + indirect_block_rel_num;
 
         // read single indirect block
         result = cache_get_block(ktfs_cache, (unsigned long long)indirect_block_disk_num * KTFS_BLKSZ, &block_ptr);
@@ -581,7 +605,8 @@ static int ktfs_get_data_block_num(struct ktfs_inode *inode, uint32_t file_block
 
         // release indirect block
         cache_release_block(ktfs_cache, block_ptr, 0); // Not dirty
-        *disk_block_num_out = first_data_block + rel_block_num;
+        if(rel_block_num != 0) *disk_block_num_out = first_data_block + rel_block_num;
+        else *disk_block_num_out = 0; // handle hole
         // kprintf("DEBUG: Single indirect lookup: file_idx=%u -> indirect_blk=%u -> idx_in=%u -> disk_blk=%u\n",
         //         file_block_idx, inode->indirect, idx_in_indirect, *disk_block_num_out); // Debug print
         return 0;   // success
@@ -589,43 +614,47 @@ static int ktfs_get_data_block_num(struct ktfs_inode *inode, uint32_t file_block
 
     // double indirect blocks
     uint32_t dindirect_idx_base = single_indirect_limit;
-    uint32_t blocks_per_dindirect = blocks_per_indirect * blocks_per_indirect; // 128 * 128 = 16384
+    uint32_t blocks_per_dindirect_level = blocks_per_indirect;
+    uint32_t blocks_per_dindirect_total = blocks_per_dindirect_level  * blocks_per_dindirect_level;
 
     // iterate through double indirect blocks
     for (int i = 0; i < KTFS_NUM_DINDIRECT_BLOCKS; ++i) {
-        uint32_t dindirect_limit = dindirect_idx_base + blocks_per_dindirect;
+        uint32_t dindirect_limit = dindirect_idx_base + blocks_per_dindirect_total;
         if (file_block_idx < dindirect_limit) {
-            uint32_t dindirect_block_num = inode->dindirect[i];
-            if (dindirect_block_num == 0) {
+            uint32_t dindirect_block_rel_num = inode->dindirect[i];
+            if (dindirect_block_rel_num == 0) {
                 // kprintf("DEBUG: Double indirect block %d not allocated for file_idx=%u\n", i, file_block_idx);
                 *disk_block_num_out = 0;    // hole
                 return 0; // double indirect block is not allocated
             }
 
             // read double indirect block
-            result = cache_get_block(ktfs_cache, (unsigned long long)dindirect_block_num * KTFS_BLKSZ, &block_ptr);
+            uint32_t dindirect_block_disk_num = first_data_block + dindirect_block_rel_num;
+            result = cache_get_block(ktfs_cache, (unsigned long long)dindirect_block_disk_num * KTFS_BLKSZ, 
+                                    &block_ptr);
             if (result != 0) {
-                kprintf("KTFS Error: Failed to get double indirect block %u (%d)\n", dindirect_block_num, result);
+                kprintf("KTFS Error: Failed to get double indirect block rel %u (%d)\n", dindirect_block_rel_num, result);
                 return -EIO;
             }
 
             // calculate which entry in double indirect block points to needed indirect block
             uint32_t rel_idx = file_block_idx - dindirect_idx_base;
             uint32_t idx_in_dindirect = rel_idx / blocks_per_indirect;
-            uint32_t intermediate_indirect_disk_num = ((uint32_t *)block_ptr)[idx_in_dindirect]; // physical block num of dindirect
+            uint32_t intermediate_indirect_rel_num = ((uint32_t *)block_ptr)[idx_in_dindirect]; // physical block num of dindirect
             //uint32_t indirect_block_num = ((uint32_t *)block_ptr)[idx_in_dindirect];
 
             // release double indirect block
             cache_release_block(ktfs_cache, block_ptr, 0);
             block_ptr = NULL; // avoid reuse
 
-            if (intermediate_indirect_disk_num == 0) {
+            if (intermediate_indirect_rel_num == 0) {
                 // kprintf("DEBUG: Intermediate indirect block (from dbl %d) not allocated for file_idx=%u\n", i, file_block_idx);
                 *disk_block_num_out = 0; // hole
                 return 0; // needed indirect block is not allocated
             }
 
             // read indirect block pointed to by double indirect entry
+            uint32_t intermediate_indirect_disk_num = first_data_block + intermediate_indirect_rel_num;
             result = cache_get_block(ktfs_cache, (unsigned long long)intermediate_indirect_disk_num * KTFS_BLKSZ, &block_ptr);
             if (result != 0 || block_ptr == NULL) {
                 kprintf("KTFS Error: Failed to get intermediate indirect block %u (%d)\n", intermediate_indirect_disk_num, result);
@@ -633,13 +662,18 @@ static int ktfs_get_data_block_num(struct ktfs_inode *inode, uint32_t file_block
             }
 
             // calculate which entry in this indirect block points to needed data block
-            uint32_t idx_in_indirect = rel_idx % blocks_per_indirect; // offfset within indirect block
-            rel_block_num  = ((uint32_t *)block_ptr)[idx_in_indirect];
+            uint32_t idx_in_intermediate = rel_idx % blocks_per_indirect; // offfset within indirect block
+            rel_block_num  = ((uint32_t *)block_ptr)[idx_in_intermediate];
 
             // release intermediate indirect block
             cache_release_block(ktfs_cache, block_ptr, 0);
 
-            *disk_block_num_out = first_data_block + rel_block_num; // add offset
+            if(rel_block_num != 0) {
+                // add offset
+                *disk_block_num_out = first_data_block + rel_block_num;
+            } else {
+                *disk_block_num_out = 0;
+            }
 
             return 0;   // success
         }
@@ -649,6 +683,229 @@ static int ktfs_get_data_block_num(struct ktfs_inode *inode, uint32_t file_block
 
     // block index out of range
     kprintf("KTFS Warning: file_block_idx %u is out of range for KTFS file structure.\n", file_block_idx);
+    return -EINVAL;
+}
+
+// Inputs:
+//      struct ktfs_inode *inode: Pointer to inode structure to modify
+//      uint16_t inode_num: Inode number (block number)
+//      uint32_t file_block_idx: Block index in file
+//      uint32_t new_data_block_abs: Absolute physical block number to point to.
+//
+// Outputs:
+//      int: 0 on success, error code otherwise
+//
+// Description:
+//      Updates the pointer mechanism (direct, indirect, dindirect) within the inode
+//      structure (and potentially on disk) to associate file_block_idx with given 
+//      absolute physical block number new_data_block_abs.
+//      Allocates and zeroes intermediate indirect/dindirect blocks if they don't
+//      exist and are needed to store new pointer. Converts absolute block number
+//      to relative before storing. Handles clearing pointers if new_data_block_abs is 0.
+//
+// Side Effects:
+//      Modifies pased in inode struct, may allocate blocks (updates bitmap via
+//      ktfs_find_free_block), read/write inode/indirect/dindirect blocks via cache,
+//      potentially calls ktfs_write_inode, calls cache_get_block and cache_release_block
+static int ktfs_set_data_block_num(struct ktfs_inode *inode, uint16_t inode_num, uint32_t file_block_idx, uint32_t new_data_block_abs) {
+    int result = 0;
+    void *block_ptr = NULL;
+    uint32_t first_data_block = 1 + ktfs_sb.bitmap_block_count + ktfs_sb.inode_block_count;
+    uint32_t blocks_per_indirect = KTFS_BLKSZ / sizeof(uint32_t);
+
+    // calculate relative block number to store
+    uint32_t new_data_block_rel = (new_data_block_abs == 0) ? 0 : (new_data_block_abs - first_data_block);
+    if (new_data_block_abs != 0 && new_data_block_abs < first_data_block) {
+         kprintf("KTFS Error: Invalid absolute block number %u provided.\n", new_data_block_abs);
+         return -EINVAL;
+    }
+
+
+    // direct blocks
+    if (file_block_idx < KTFS_NUM_DIRECT_DATA_BLOCKS) {
+        if (inode->block[file_block_idx] != new_data_block_rel) {
+            inode->block[file_block_idx] = new_data_block_rel;
+            // write the modified inode
+            result = ktfs_write_inode(inode_num, inode);
+            if (result != 0) {
+                kprintf("KTFS Error: Failed writing inode %u after direct ptr update.\n", inode_num);
+                return -EIO;
+            }
+        }
+        return 0;
+    }
+
+    // single indirect block
+    uint32_t indirect_idx_base = KTFS_NUM_DIRECT_DATA_BLOCKS;
+    uint32_t single_indirect_limit = indirect_idx_base + blocks_per_indirect;
+
+    if (file_block_idx < single_indirect_limit) {
+        uint32_t indirect_block_rel = inode->indirect;
+        uint32_t indirect_block_abs = 0;
+
+        // check if indirect block needs allocation
+        if (indirect_block_rel == 0) {
+            if (new_data_block_rel == 0) {
+                return 0; // indirect block doesn't exist
+            }
+            // allocate indirect block
+            result = ktfs_find_free_block(&indirect_block_abs);
+            if (result != 0) return -ENODATABLKS;
+
+            // zero new indirect block
+            result = cache_get_block(ktfs_cache, (unsigned long long)indirect_block_abs * KTFS_BLKSZ, &block_ptr);
+            if (result != 0 || block_ptr == NULL) {
+                kprintf("KTFS Error: Failed to get/zero indirect blk %u.\n", indirect_block_abs);
+                ktfs_set_block_status(indirect_block_abs, 0); // free block
+                return -EIO;
+            }
+            memset(block_ptr, 0, KTFS_BLKSZ);
+            cache_release_block(ktfs_cache, block_ptr, 1); // release dirty
+            block_ptr = NULL;
+
+            // update inode pointer to this new indirect block
+            indirect_block_rel = indirect_block_abs - first_data_block;
+            inode->indirect = indirect_block_rel;
+            result = ktfs_write_inode(inode_num, inode); // write inode
+            if (result != 0) {
+                kprintf("KTFS Error: Failed writing inode %u after indirect alloc.\n", inode_num);
+                ktfs_set_block_status(indirect_block_abs, 0); // free block
+                inode->indirect = 0;
+                return -EIO;
+            }
+        } else {
+            indirect_block_abs = first_data_block + indirect_block_rel;
+        }
+
+        // write data block pointer into indirect block
+        result = cache_get_block(ktfs_cache, (unsigned long long)indirect_block_abs * KTFS_BLKSZ, &block_ptr);
+        if (result != 0 || block_ptr == NULL) {
+            kprintf("KTFS Error: Failed getting indirect block %u to write ptr.\n", indirect_block_abs);
+            return -EIO;
+        }
+
+        uint32_t idx_in_indirect = file_block_idx - indirect_idx_base;
+        ((uint32_t *)block_ptr)[idx_in_indirect] = new_data_block_rel; // write relative data ptr
+
+        cache_release_block(ktfs_cache, block_ptr, 1); // indirect block dirty release
+        return 0;
+    }
+
+    // double indirect blocks
+    uint32_t dindirect_idx_base = single_indirect_limit;
+    uint32_t blocks_per_dindirect_level = blocks_per_indirect;
+    uint32_t blocks_per_dindirect_total = blocks_per_dindirect_level * blocks_per_dindirect_level;
+
+    for (int i = 0; i < KTFS_NUM_DINDIRECT_BLOCKS; ++i) {
+        uint32_t dindirect_limit = dindirect_idx_base + blocks_per_dindirect_total;
+
+        if (file_block_idx < dindirect_limit) {
+            uint32_t dindirect_block_rel = inode->dindirect[i]; // top level double indirect block (relative)
+            uint32_t dindirect_block_abs = 0;
+
+            // Check if top level double indirect block needs allocation
+            if (dindirect_block_rel == 0) {
+                if (new_data_block_rel == 0) return 0;
+
+                result = ktfs_find_free_block(&dindirect_block_abs);
+                if (result != 0) return -ENODATABLKS;
+
+                // zero block
+                result = cache_get_block(ktfs_cache, (unsigned long long)dindirect_block_abs * KTFS_BLKSZ, &block_ptr);
+                if (result != 0 || block_ptr == NULL) { 
+                    kprintf("KTFS Error: Failed to get/zero dindirect blk %u.\n", dindirect_block_abs);
+                    ktfs_set_block_status(dindirect_block_abs, 0); // free block
+                    return -EIO; 
+                }
+                memset(block_ptr, 0, KTFS_BLKSZ);
+                cache_release_block(ktfs_cache, block_ptr, 1);
+                block_ptr = NULL;
+
+                // Update inode
+                dindirect_block_rel = dindirect_block_abs - first_data_block;
+                inode->dindirect[i] = dindirect_block_rel;
+                result = ktfs_write_inode(inode_num, inode);
+                if (result != 0) { 
+                    kprintf("KTFS Error: Failed writing inode %u after dindirect alloc.\n", inode_num);
+                    ktfs_set_block_status(dindirect_block_abs, 0); // free block
+                    inode->dindirect[i] = 0;
+                    return -EIO; 
+                }
+            } else {
+                dindirect_block_abs = first_data_block + dindirect_block_rel;
+            }
+
+            // get top level double indirect block
+            result = cache_get_block(ktfs_cache, (unsigned long long)dindirect_block_abs * KTFS_BLKSZ, &block_ptr);
+            if (result != 0 || block_ptr == NULL) {
+                kprintf("KTFS Error: Failed getting top level dindirect block %u \n", dindirect_block_abs);
+                return -EIO;
+            }
+
+            uint32_t rel_idx_in_dindirect_range = file_block_idx - dindirect_idx_base;
+            uint32_t idx_in_dindirect_block = rel_idx_in_dindirect_range / blocks_per_dindirect_level;
+            uint32_t intermediate_indirect_rel = ((uint32_t *)block_ptr)[idx_in_dindirect_block];
+            uint32_t intermediate_indirect_abs = 0;
+            int top_level_block_dirty = 0; // track if top level block modified
+
+            // check if intermediate indirect block needs allocation
+            if (intermediate_indirect_rel == 0) {
+                if (new_data_block_rel == 0) {
+                    cache_release_block(ktfs_cache, block_ptr, 0); // release top level
+                    return 0;
+                }
+
+                // allocate intermediate block
+                result = ktfs_find_free_block(&intermediate_indirect_abs);
+                if (result != 0) {
+                    cache_release_block(ktfs_cache, block_ptr, 0); // release top level block
+                    return -ENODATABLKS;
+                }
+
+                // zero intermediate block
+                void *inter_block_ptr = NULL;
+                result = cache_get_block(ktfs_cache, (unsigned long long)intermediate_indirect_abs * KTFS_BLKSZ, &inter_block_ptr);
+                if (result != 0 || inter_block_ptr == NULL) {
+                    kprintf("KTFS Error: Failed get/zero intermediate block %u.\n", intermediate_indirect_abs);
+                    ktfs_set_block_status(intermediate_indirect_abs, 0); // free allocated intermediate block
+                    cache_release_block(ktfs_cache, block_ptr, 0); // release top level block
+                    return -EIO;
+                }
+                memset(inter_block_ptr, 0, KTFS_BLKSZ);
+                cache_release_block(ktfs_cache, inter_block_ptr, 1); //release zeroed intermediate block
+
+                // update pointer in top level block
+                intermediate_indirect_rel = intermediate_indirect_abs - first_data_block;
+                ((uint32_t *)block_ptr)[idx_in_dindirect_block] = intermediate_indirect_rel;
+                top_level_block_dirty = 1; // mark top level dirty
+            } else {
+                intermediate_indirect_abs = first_data_block + intermediate_indirect_rel;
+            }
+
+            // release top level block
+            cache_release_block(ktfs_cache, block_ptr, top_level_block_dirty);
+            block_ptr = NULL;
+
+            // get intermediate block to write final data pointer
+            result = cache_get_block(ktfs_cache, (unsigned long long)intermediate_indirect_abs * KTFS_BLKSZ, &block_ptr);
+            if (result != 0 || block_ptr == NULL) {
+                kprintf("KTFS Error: Failed getting intermediate block %u .\n", intermediate_indirect_abs);
+                return -EIO;
+            }
+
+            uint32_t idx_in_intermediate_block = rel_idx_in_dindirect_range % blocks_per_dindirect_level;
+            ((uint32_t *)block_ptr)[idx_in_intermediate_block] = new_data_block_rel; // write relative data ptr
+
+            cache_release_block(ktfs_cache, block_ptr, 1); // mark intermediate block dirty
+            return 0;
+        }
+        // move base index for next double indirect block
+        dindirect_idx_base = dindirect_limit;
+    }
+
+
+    // out of range
+    kprintf("KTFS Error: file_block_idx %u is out of range in set_data_block_num().\n", file_block_idx);
     return -EINVAL;
 }
 
@@ -692,7 +949,7 @@ void ktfs_close(struct io* io)
     }
 
     // mark slot as free
-    kf->flags &= KTFS_FILE_FREE;
+    kf->flags &= ~KTFS_FILE_IN_USE;
 
     // clear interface pointer, prevents use after close
     kf->io.intf = NULL;
@@ -847,6 +1104,198 @@ long ktfs_readat(struct io* io, unsigned long long pos, void * buf, long len)
     return total_bytes_read;
 }
 
+// Inputs:
+//      struct io* io: The file's I/O endpoint (within a ktfs_file struct).
+//      unsigned long long pos: Byte offset in the file
+//      const void * buf: buffer pointer that contains data to write to file
+//      long len: Max number of bytes to write from buffer
+//
+// Outputs:
+//      long: The number of bytes actually written, error code if failure occurs.
+//
+// Description:
+//      Write up to len bytes from the buffer to the file represented by the io parameter,
+//      this starts at pos. The function doesn't update kf->pos and doesn't increase file size.
+//      Writes are truncated to the end of file bound.
+//
+// Side Effects:
+//      Acquires and releases file specific lock, calls ktfs_get_data_block_num, calls
+//      cache_get_block and cache_release_block, modifies blocks in the cache and marks them dirty.
+long ktfs_writeat(struct io* io, unsigned long long pos, const void * buf, long len) {
+    // validate parameters
+    if (io == NULL || buf == NULL) {
+        return -EINVAL;
+    }
+    if (len < 0) {
+        return -EINVAL;
+    }
+    if (len == 0) {
+        return 0;
+    }
+
+    // check interface type and get struct
+    if(io->intf != &ktfs_file_iointf) {
+        kprintf("KTFS Error: ktfs_writeat called on non-KTFS io object.\n");
+        return -EBADFD;
+    }
+    struct ktfs_file *kf = (struct ktfs_file *) io;
+
+    // check if filesys is mounted
+    if(!ktfs_mounted) {
+        kprintf("KTFS Error: Writeat called but filesystem not mounted.\n");
+        return -EIO;
+    }
+
+    // acquire lock for file instance and check use flag
+    lock_acquire(&kf->lock);
+    if(!(kf->flags & KTFS_FILE_IN_USE)) {
+        lock_release(&kf->lock);
+        kprintf("KTFS Warning: ktfs_writeat called on closed file slot.\n");
+        return -EBADFD;
+    }
+
+    // find write range based on file size
+    unsigned long long file_size = kf->inode.size;
+
+    if(pos >= file_size) {
+        lock_release(&kf->lock);
+        return 0;
+    }
+
+    // calculate how many bytes from end of file pos is
+    unsigned long long max_bytes_writable = file_size - pos;
+
+    // determine the final number of bytes to write
+    long bytes_to_write;
+    if((unsigned long long)len > max_bytes_writable) {
+        bytes_to_write = (long)max_bytes_writable;
+    } 
+    else bytes_to_write = len;
+
+    // extra check for bounds
+    if(bytes_to_write <= 0) {
+        lock_release(&kf->lock);
+        return 0;
+    }
+
+    // loop through blocks and write the data
+    long total_bytes_written = 0;
+    int result = 0;
+
+    while(total_bytes_written < bytes_to_write) {
+        // calculate current pos
+        unsigned long long current_pos_in_file = pos + total_bytes_written;
+
+        // determine block index and offset
+        uint32_t file_block_idx = (uint32_t)(current_pos_in_file / KTFS_BLKSZ);
+        uint32_t block_offset = (uint32_t)(current_pos_in_file % KTFS_BLKSZ);
+
+        // find physical disk block number for the file idx
+        uint32_t disk_block_num = 0;
+        result = ktfs_get_data_block_num(&kf->inode, file_block_idx, &disk_block_num);
+
+        if(result != 0) {
+            // error for finding block num
+            kprintf("KTFS Error: Failed to get block num for file block idx in writeat");
+            total_bytes_written = result;
+            break;
+        }
+
+        if(disk_block_num == 0) {
+            // unallocated block
+            kprintf("KTFS Error, Attempted write to unallocated block at file block idx %u inside writeat.\n", file_block_idx);
+            total_bytes_written = -EIO;
+            break;
+        }
+
+        // calculate how many bytes to write to this block
+        long bytes_remaining = bytes_to_write - total_bytes_written;
+        long bytes_available_in_block = KTFS_BLKSZ - block_offset;
+        long bytes_for_this_block = bytes_remaining < bytes_available_in_block ? bytes_remaining : bytes_available_in_block;
+
+        // get physical data block through cache
+        void *data_block_ptr = NULL;
+        result = cache_get_block(ktfs_cache, (unsigned long long)disk_block_num * KTFS_BLKSZ, &data_block_ptr);
+
+        if(result != 0 || data_block_ptr == NULL) {
+            kprintf("KTFS Error: Failed to get data block %u from cache (%d) in writeat.\n", disk_block_num, result);
+            total_bytes_written = -EIO;
+            data_block_ptr = NULL;
+            break;
+        }
+        
+        // copy data from buffer into cached block
+        memcpy((char*)data_block_ptr + block_offset, (const char*)buf + total_bytes_written, bytes_for_this_block);
+
+        // release block, mark as dirty
+        cache_release_block(ktfs_cache, data_block_ptr, 1);
+
+        // update total number of bytes written
+        total_bytes_written += bytes_for_this_block;
+    }
+
+    // release file specific lock
+    lock_release(&kf->lock);
+
+    return total_bytes_written; // either returns bytes written or error code (negative)
+}
+
+// Inputs: 
+//      uint16_t inode_num: Index number of inode to write
+//      struct ktfs_inode *inode_data: Pointer to inode struct containing data to write
+//
+// Outputs:
+//      int: 0 on success, error code on failure
+//
+// Description:
+//      Writes provided inode data to inode table on disk through the block cache
+//
+// Side Effects:
+//      Calls cache_get_block and cache_release_block, reads inode table block containing 
+//      target inode and modifies it, may mark block as dirty
+static int ktfs_write_inode(uint16_t inode_num, struct ktfs_inode *inode_data) {
+    // validate parameters
+    if(inode_data == NULL) return -EINVAL;
+
+    // check if filesys is mounted
+    if(!ktfs_mounted) {
+        kprintf("KTFS Error: Writeat called but filesystem not mounted.\n");
+        return -EIO;
+    }
+
+    // calculate which block contains inode and offset inside
+    uint32_t inodes_per_block = KTFS_BLKSZ / sizeof(struct ktfs_inode);
+    uint32_t inode_block_offset = inode_num / inodes_per_block;
+    uint32_t index_in_block = inode_num % inodes_per_block;
+
+    if(inode_block_offset >= ktfs_sb.inode_block_count) {
+        kprintf("KTFS Error: Inode number %u out of range.\n", inode_num);
+        return -EINVAL;
+    }
+
+    // caluclate absolute disk block nmber for inode table block
+    uint32_t inode_disk_block_num = 1 + ktfs_sb.bitmap_block_count + inode_block_offset;
+
+    // inode block from cache
+    void *inode_block_ptr = NULL;
+    int result = cache_get_block(ktfs_cache, (unsigned long long)inode_disk_block_num * KTFS_BLKSZ, &inode_block_ptr);
+
+    if (result != 0 || inode_block_ptr == NULL) {
+        kprintf("KTFS Error: Failed to get inode block %u .\n", inode_disk_block_num);
+        return -EIO;
+    }
+
+    // calculate memory address of target inode slot in block
+    struct ktfs_inode *target_inode_slot = ((struct ktfs_inode *)inode_block_ptr) + index_in_block;
+
+    // copy inode data into cached block
+    memcpy(target_inode_slot, inode_data, sizeof(struct ktfs_inode));
+
+    cache_release_block(ktfs_cache, inode_block_ptr, 1); // release dirty block
+
+    return 0;
+}
+
 
 // Inputs:
 //      struct io *io: Pointer to I/O endpoint (within a ktfs_file struct).
@@ -925,10 +1374,97 @@ int ktfs_cntl(struct io *io, int cmd, void *arg) {
             }
             break;
         }
+        // set a new end
+        case IOCTL_SETEND: {
+            if(arg == NULL) {
+                result = -EINVAL;
+                break;
+            }
+
+            unsigned long long new_size = *(unsigned long long *)arg;
+            unsigned long long current_size = kf->inode.size;
+            
+
+            if(new_size == current_size) result = 0;
+            else if(new_size > current_size) {
+                uint32_t first_needed_block_idx;
+                 if (current_size == 0) {
+                    first_needed_block_idx = 0;
+                 } else {
+                     // index of block after last byte
+                     first_needed_block_idx = current_size / KTFS_BLKSZ;
+                     if (current_size % KTFS_BLKSZ != 0) {
+                        first_needed_block_idx++;
+                     }
+                 }
+                 // index of block with last byte of new size
+                 uint32_t last_needed_block_idx = (new_size == 0) ? (uint32_t)-1 : (new_size - 1) / KTFS_BLKSZ;
+                
+                result = 0;
+                for(uint32_t i = first_needed_block_idx; i <= last_needed_block_idx; i++) {
+                    uint32_t current_disk_block = 0;
+                    int ret_val = ktfs_get_data_block_num(&kf->inode, i, &current_disk_block);
+                    if(ret_val < 0) { // index > max file size
+                        result = ret_val;
+                        kprintf("SETEND Error: Failed lookup for block %u.\n", i);
+                        break;
+                    }
+                    // block not allocated
+                    if(current_disk_block == 0) {
+                        uint32_t new_block_abs = 0;
+                        int alloc_ret_val = ktfs_find_free_block(&new_block_abs);
+                        if(alloc_ret_val != 0) {
+                            kprintf("SETEND Error: No free blocks to extend file.\n");
+                            result = -ENODATABLKS;
+                            break;
+                        }
+                        // update inode and indirect pointers
+                        int update_ret_val = ktfs_set_data_block_num(&kf->inode, kf->inode_num, i, new_block_abs);
+
+                        if(update_ret_val != 0) {
+                            kprintf("SETEND Error: Failed to set pointer for new block %u.\n", new_block_abs);
+                             // pointer update failed, free the block
+                             ktfs_set_block_status(new_block_abs, 0);
+                             result = update_ret_val;
+                             break;
+                        }
+
+                        // zero out new block
+                        void *new_block_ptr = NULL;
+                        int cache_ret_val = cache_get_block(ktfs_cache, 
+                                                (unsigned long long)new_block_abs * KTFS_BLKSZ, &new_block_ptr);
+                        if(cache_ret_val == 0 && new_block_ptr != NULL) {
+                            memset(new_block_ptr, 0, KTFS_BLKSZ);
+                            cache_release_block(ktfs_cache, new_block_ptr, 1); // release dirty block
+                        } else {
+                            kprintf("SETEND Error: Failed to zero new block %u.\n", new_block_abs);
+                            ktfs_set_data_block_num(&kf->inode, kf->inode_num, i, 0); // clear ptr
+                            ktfs_set_block_status(new_block_abs, 0); // free block
+                            result = -EIO;
+                            break;
+                        }
+                    }
+                    // if current_disk_block != 0, block already exists
+                }
+
+                // update size and write inode after success
+                if(result == 0) {
+                    kf->inode.size = new_size;
+                    int write_ret_val = ktfs_write_inode(&kf->inode, &kf->inode);
+                    if(write_ret_val != 0) {
+                        kprintf("SETEND Error: Failed to write updated inode %u.\n", kf->inode_num);
+                        result = -EIO;
+                    }
+                }
+            } else {
+                kprintf("SETEND: Truncation not implemented");
+                result = -ENOTSUP;
+            }
+            break;
+        }
         // get logical block size for file I/O
         case IOCTL_GETBLKSZ: {
-            // files are byte-addressable with memio, so the logical block size is 1
-            result = 1;
+            result = KTFS_BLKSZ;
             break;
         }
 
@@ -945,7 +1481,687 @@ int ktfs_cntl(struct io *io, int cmd, void *arg) {
 }
 
 // Inputs:
+//      uint16_t inode_num: inode number to modify
+//      int used: 1 to mark as used, 0 for free
 //
+// Outputs:
+//      int: 0 on success, error code otherwise
+//
+// Description:
+//      Sets allocation status of an inode by modifying flag
+//
+// Side Effects:
+//      Reads inode block, modifies flag, writes inode block, may marks block as dirty
+static int ktfs_set_inode_status(uint16_t inode_num, int used) {
+    struct ktfs_inode temp_inode;
+    int result;
+
+    // read current inode data
+    result = ktfs_read_inode(inode_num, &temp_inode);
+    if (result != 0) {
+        kprintf("KTFS Error: Failed read inode %u.\n", inode_num);
+        return result;
+    }
+
+    // modify flags
+    uint8_t original_flags = temp_inode.flags;
+    if (used) {
+        temp_inode.flags |= KTFS_INODE_FLAG_IN_USE;
+    } else {
+        temp_inode.flags &= ~KTFS_INODE_FLAG_IN_USE;
+    }
+
+    // write back only if flags changed
+    if (temp_inode.flags != original_flags) {
+        result = ktfs_write_inode(inode_num, &temp_inode);
+        if (result != 0) {
+            kprintf("KTFS Error: Failed write inode %u.\n", inode_num);
+            return result;
+        }
+    }
+
+    return 0;
+}
+
+// Inputs:
+//      uint16_t *inode_num_out: Pointer to store found free inode number
+//
+// Outputs:
+//      int: 0 on success, error code otherwise
+//
+// Description:
+//      Finds first free inode number by checking KTFS_INODE_FLAG_IN_USE
+//
+// Side Effects:
+//      Reads inode struct via cache
+static int ktfs_find_free_inode(uint16_t *inode_num_out) {
+    struct ktfs_inode temp_inode;
+    int result;
+    uint32_t max_inodes = ktfs_sb.inode_block_count * (KTFS_BLKSZ / sizeof(struct ktfs_inode));
+
+    if (!inode_num_out) return -EINVAL;
+    *inode_num_out = 0;
+
+    // skip root directory
+    for (uint16_t i = 1; i < max_inodes; i++) {
+        result = ktfs_read_inode(i, &temp_inode);
+        if (result != 0) {
+            kprintf("KTFS Error: Failed reading inode %u.\n", i);
+            return -EIO;
+        }
+
+        // check if flag is not set
+        if (!(temp_inode.flags & KTFS_INODE_FLAG_IN_USE)) {
+            *inode_num_out = i;
+            return 0;
+        }
+    }
+
+    kprintf("KTFS Info: No free inodes found.\n");
+    return -ENOINODEBLKS;
+}
+
+// Inputs:
+//      const char *name: The name of the file to create. (Must not contain '/', be NULL or empty, 
+//                          or have length exceeding KTFS_MAX_FILENAME_LEN
+//
+// Outputs:
+//      int: 0 on success, error code otherwise
+//
+// Description:
+//      Creates a new, empty file in the root directory. Finds and allocates free inode,
+//      initializes and write inode struct, allocates root directory data block when needed,
+//      writes new dentry, updates root directory inode size.
+//
+// Side Effects:
+//      Modifies inode bitmap, modifies root directory, modifies inode table, marks cache blocks dirty,
+//      acquires and releases global lock, can flush the cache
+int ktfs_create(const char *name) {
+    int result = 0;
+    uint16_t existing_inode_num = 0;
+    uint16_t new_inode_num = 0;
+    struct ktfs_inode temp_inode;
+    struct ktfs_inode root_inode;
+    uint32_t root_inode_num = 0;
+    int inode_allocated = 0;         // flag for allocated inode bitmap bit
+    int dir_block_allocated = 0;     // flag for allocated dir data block
+    uint32_t new_dir_data_block = 0; // holds allocated dir block number
+
+    // validate parameters
+    if(!name || *name == '\0') return -EINVAL;
+    if(strchr(name, '/') != NULL) return -EINVAL;
+    if(strlen(name) > KTFS_MAX_FILENAME_LEN) return -EINVAL;
+
+    if(!ktfs_mounted || ktfs_cache == NULL) return -EIO;
+
+    // calculate data block offset
+    uint32_t first_data_block = 1 + ktfs_sb.bitmap_block_count + ktfs_sb.inode_block_count;
+
+    // acquire ktfs lock
+    lock_acquire(&ktfs_global_lock);
+
+    // check if file already exists
+    result = ktfs_find_inode_by_name(name, &existing_inode_num);
+    if(result == 0) {
+        // file name already present in ktfs
+        kprintf("KTFS Error: File %s already exists (inode %u) create fail.\n", name, existing_inode_num);
+        lock_release(&ktfs_global_lock);
+        return -EINVAL;
+    } else if(result != -ENOENT) {
+        kprintf("KTFS Error: Error checking if file %s exists in create().\n", name);
+        lock_release(&ktfs_global_lock);
+        return result;
+    }
+    // result is -ENOENT, means file name can't be found in filesys
+
+    // finda nd allocate free inode
+    result = ktfs_find_free_inode(&new_inode_num);
+    if(result != 0) {
+        kprintf("KTFS Error: No free inodes available.\n");
+        lock_release(&ktfs_global_lock);
+        return -ENOINODEBLKS;
+    }
+
+    result = ktfs_set_inode_status(new_inode_num, 1); // mark used
+    if (result != 0) {
+         kprintf("KTFS Error: Failed to mark inode %u as used.\n", new_inode_num);
+         lock_release(&ktfs_global_lock);
+         return -EIO;
+    }
+    inode_allocated = 1;
+
+    // initialize and write new inode struct
+    memset(&temp_inode, 0, sizeof(struct ktfs_inode)); // zero the struct
+    temp_inode.size = 0; // set zero size
+    temp_inode.flags = KTFS_INODE_FLAG_IN_USE;
+    result = ktfs_write_inode(new_inode_num, &temp_inode);
+    if (result != 0) {
+        kprintf("KTFS Error: Failed to write new inode %u struct.\n", new_inode_num);
+        if (inode_allocated) ktfs_set_inode_status(new_inode_num, 0); // rollback bitmap
+        lock_release(&ktfs_global_lock);
+        return -EIO;
+    }
+    // kprintf("KTFS Create(): Initialized and wrote inode %u.\n", new_inode_num);
+
+    // make directory entry info
+    struct ktfs_dir_entry new_dentry;
+    memset(&new_dentry, 0, sizeof(struct ktfs_dir_entry));
+    new_dentry.inode = new_inode_num;
+    strncpy(new_dentry.name, name, KTFS_MAX_FILENAME_LEN);
+    // ensure null termination
+    new_dentry.name[KTFS_MAX_FILENAME_LEN] = '\0';
+
+    // find location and write dentry
+    // read root dir inode
+    root_inode_num = ktfs_sb.root_directory_inode;
+    result = ktfs_read_inode(root_inode_num, &root_inode);
+    if(result != 0) {
+        kprintf("KTFS Error: Failed to read root inode %u in create().\n", root_inode_num);
+        if(inode_allocated) ktfs_set_inode_status(new_inode_num, 0); // rollback bitmap
+        lock_release(&ktfs_global_lock);
+        return -EIO;
+    }
+
+    // calculate offset for new entry
+    unsigned long long new_entry_offset = root_inode.size;
+    uint32_t file_block_idx = (uint32_t)(new_entry_offset / KTFS_BLKSZ);
+    uint32_t block_offset = (uint32_t)(new_entry_offset % KTFS_BLKSZ);
+
+    // check if adding this entry requires extending block bounds
+    int need_new_block = (block_offset == 0 && new_entry_offset > 0);
+    
+    // get disk block num for target directory data block
+    uint32_t dir_data_disk_block_num = 0;
+    result = ktfs_get_data_block_num(&root_inode, file_block_idx, &dir_data_disk_block_num);
+    if(result < 0) {
+        kprintf("KTFS Error: Root dir block lookup failed for idx %u in create().\n", file_block_idx);
+        if (inode_allocated) ktfs_set_inode_status(new_inode_num, 0); // rollback bitmap
+        lock_release(&ktfs_global_lock);
+        return result;
+    }
+
+    // apply block offset
+    if(root_inode_num == 0 && file_block_idx == 0 && 
+        dir_data_disk_block_num == 0 && root_inode.size > 0) {
+        dir_data_disk_block_num = first_data_block;
+        need_new_block = 0;
+    }
+
+    // allocate new block for directory if necessary
+    if(dir_data_disk_block_num == 0 || need_new_block) {
+        uint32_t new_dir_data_block = 0;
+        result = ktfs_find_free_block(&new_dir_data_block);
+        if(result != 0) {
+            kprintf("KTFS Error: No free data blocks for root directory extension indside create().\n");
+            lock_release(&ktfs_global_lock);
+            return -ENODATABLKS;
+        }
+        dir_block_allocated = 1; // track allocation
+
+        result = ktfs_set_data_block_num(&root_inode, root_inode_num, file_block_idx, new_dir_data_block);
+        if(result != 0) {
+            kprintf("KTFS Error: Failed to set pointer for new dir block %u (idx %u).\n", new_dir_data_block, file_block_idx);
+            // rollback, free dir data block and inode
+            if (dir_block_allocated) ktfs_set_block_status(new_dir_data_block, 0);
+            if (inode_allocated) ktfs_set_inode_status(new_inode_num, 0);
+            lock_release(&ktfs_global_lock);
+            return (result == -ENODATABLKS) ? -ENODATABLKS : -EIO;
+        }
+
+        // zero out new block before writing
+        void *dir_block_ptr_zero = NULL;
+        result = cache_get_block(ktfs_cache, (unsigned long long)dir_data_disk_block_num * KTFS_BLKSZ,
+                                    &dir_block_ptr_zero);
+        if(result == 0 && dir_block_ptr_zero != NULL) {
+            memset(dir_block_ptr_zero, 0, KTFS_BLKSZ);
+            cache_release_block(ktfs_cache, dir_block_ptr_zero, 1); // release block as dirty
+        } else {
+            kprintf("KTFS Warning: Failed to get/zero new dir block %u in create().\n", dir_data_disk_block_num);
+            // rollback, undo pointer set, free dir block, free inode
+            ktfs_set_data_block_num(&root_inode, root_inode_num, file_block_idx, 0); 
+            if (dir_block_allocated) ktfs_set_block_status(new_dir_data_block, 0); 
+            if (inode_allocated) ktfs_set_inode_status(new_inode_num, 0);
+            lock_release(&ktfs_global_lock);
+            return -EIO;
+        }
+        // use newly allocated block for subsequent dentry write
+        dir_data_disk_block_num = new_dir_data_block;
+        block_offset = 0;
+
+    }
+    // sanity check for valid data block number
+    if(dir_data_disk_block_num == 0) {
+        kprintf("KTFS Error: Target directory block resolved to 0 before dentry write (logical_idx %u).\n", file_block_idx);
+        // rollback
+        if (dir_block_allocated) {
+            // try to undo pointer update
+            ktfs_set_data_block_num(&root_inode, root_inode_num, file_block_idx, 0);
+            ktfs_set_block_status(new_dir_data_block, 0); // free block
+        }
+        if (inode_allocated) {
+            ktfs_set_inode_status(new_inode_num, 0); // free inode
+        }
+        lock_release(&ktfs_global_lock);
+        return -EIO;
+    }
+    // write directory entry to block
+    void *dir_block_ptr = NULL;
+    result = cache_get_block(ktfs_cache, (unsigned long long)dir_data_disk_block_num * KTFS_BLKSZ, &dir_block_ptr);
+    if (result != 0 || dir_block_ptr == NULL) {
+        kprintf("KTFS Error: Failed to get dir data block %u for writing in create().\n", dir_data_disk_block_num);
+        // roll back
+        if (dir_block_allocated) {
+            ktfs_set_data_block_num(&root_inode, root_inode_num, file_block_idx, 0); // clear ptr
+            ktfs_set_block_status(new_dir_data_block, 0); // Free block
+        }
+        if (inode_allocated) ktfs_set_inode_status(new_inode_num, 0);
+        lock_release(&ktfs_global_lock);
+        return -EIO;
+    }
+
+    memcpy((char*) dir_block_ptr + block_offset, &new_dentry, sizeof(struct ktfs_dir_entry));
+    cache_release_block(ktfs_cache, dir_block_ptr, 1); // release dirty block
+
+    // update root inode size and write back
+    root_inode.size = new_entry_offset + sizeof(struct ktfs_dir_entry);
+    result = ktfs_write_inode(root_inode_num, &root_inode); // write final size update
+    if(result != 0) {
+        kprintf("KTFS Error: Failed to write updated root inode %u in create().\n", root_inode_num);
+        lock_release(&ktfs_global_lock);
+        return -EIO;
+    }
+
+    // kprintf("KTFS Info: Updated root inode size to %llu.\n", root_inode.size);
+    // write back modified bitmap block
+    result = cache_flush(ktfs_cache);
+    if(result != 0) {
+        kprintf("KTFS Error: Cache flush failed in create() - FS inconsistent.\n");
+        lock_release(&ktfs_global_lock);
+        return -EIO;
+    }
+
+    // release lock and return
+    lock_release(&ktfs_global_lock);
+    // kprintf("KTFS Info: Successfully created file '%s' (inode %u).\n", name, new_inode_num);
+    return 0;
+}
+
+// Inputs:
+//      const char *name: File name
+//
+// Outputs:
+//      int: 0 on success, error code otherwise
+//
+// Description:
+//      Finds file by name, closes all open instances, frees associated data and ptr blocks,
+//      clears and frees inode, removes dentry from root directory, flushes the change to disk.
+//
+// Side Effects:
+//      Modifies inode table, modifies data bitmap and inode bitmap, 
+//      modifies root directory data block, modifies root inode, closes open file descriptor for 
+//      specified file, acquires and releases global lock, flushes cache.
+int ktfs_delete(const char * name) {
+    int result = 0;
+    uint16_t inode_num = 0; // inode num of file
+    struct ktfs_inode inode_to_delete;
+    struct ktfs_inode root_inode;
+    uint32_t root_inode_num = 0;
+    uint32_t first_data_block = 0;
+
+    // validation and setup
+    if(!name || *name == '\0') return -EINVAL;
+    if(strchr(name, '/') != NULL) return -EINVAL;
+    if(strlen(name) > KTFS_MAX_FILENAME_LEN) return -EINVAL;
+    if(!ktfs_mounted || ktfs_cache == NULL) return -EIO;
+
+    first_data_block = 1 + ktfs_sb.bitmap_block_count + ktfs_sb.inode_block_count;
+    root_inode_num = ktfs_sb.root_directory_inode;
+
+    // acquire global lock
+    lock_acquire(&ktfs_global_lock);
+
+    // find inode
+    result = ktfs_find_inode_by_name(name, &inode_num);
+    if(result != 0) {
+        if (result == -ENOENT) {
+            kprintf("KTFS Delete: File %s not found for deletion.\n", name);
+        } else {
+            kprintf("KTFS Delete Error: Finding file %s failed.\n", name);
+        }
+        lock_release(&ktfs_global_lock);
+        return result;
+    }
+
+    // don't delete root directory
+    if(inode_num == root_inode_num) {
+        kprintf("KTFS Error: Attempted to delete root directory.\n");
+        lock_release(&ktfs_global_lock);
+        return -EINVAL;
+    }
+
+    // close open file descriptors
+    for(int i=0; i<KTFS_MAX_OPEN_FILES; i++) {
+        struct ktfs_file *kf = &ktfs_open_files[i];
+        lock_acquire(&kf->lock); // acquire file lock
+        if ((kf->flags & KTFS_FILE_IN_USE) && (kf->inode_num == inode_num)) {
+            kf->flags = 0; // mark free
+            kf->io.intf = NULL;
+        }
+        lock_release(&kf->lock); // release file lock
+    }
+
+    // read inode for block ptr
+    result = ktfs_read_inode(inode_num, &inode_to_delete);
+    if(result != 0) {
+        kprintf("KTFS Error: Failed to read inode %u for deleting.\n", inode_num);
+        lock_release(&ktfs_global_lock);
+        return -EIO;
+    }
+
+    // free data blocks and ptr blocks
+    result = ktfs_free_inode_blocks(inode_num, &inode_to_delete);
+    if(result != 0) {
+        kprintf("KTFS Error: Failed to free blocks for inode %u.\n", inode_num);
+        lock_release(&ktfs_global_lock);
+        return -EIO;
+    }
+
+    // clear and free inode
+    memset(&inode_to_delete, 0, sizeof(struct ktfs_inode));
+    
+    result = ktfs_write_inode(inode_num, &inode_to_delete);
+    if(result != 0) {
+        kprintf("KTFS Error: Failed to zero inode %u.\n", inode_num);
+        lock_release(&ktfs_global_lock);
+        return -EIO;
+    }
+    
+    // remove dentry
+    result = ktfs_read_inode(root_inode_num, &root_inode);
+    if(result != 0) {
+        kprintf("KTFS Error: Failed to read root inode %u.\n", root_inode_num);
+        lock_release(&ktfs_global_lock);
+        return -EIO;
+    }
+
+    long found_entry_offset = -1;
+    uint32_t found_entry_block_abs = 0;
+    long last_entry_offset = -1;
+    uint32_t last_entry_block_abs = 0;
+    struct ktfs_dir_entry last_dentry_data; // To store the last entry if needed
+
+    unsigned long long bytes_scanned = 0;
+    unsigned long long current_root_size = root_inode.size;
+
+    // scan for entry to delete and last entry
+    while(bytes_scanned < current_root_size) {
+        uint32_t file_block_idx = (uint32_t)(bytes_scanned / KTFS_BLKSZ);
+        uint32_t offset_in_block = (uint32_t)(bytes_scanned % KTFS_BLKSZ);
+        uint32_t current_dir_block_abs = 0;
+
+        result = ktfs_get_data_block_num(&root_inode, file_block_idx, &current_dir_block_abs);
+        if (result < 0 || current_dir_block_abs == 0) {
+            kprintf("KTFS Error: Failed to retrieve data block num %u.\n", file_block_idx);
+            lock_release(&ktfs_global_lock); 
+            return -EIO;
+        }
+
+        void *dir_block_ptr = NULL;
+        result = cache_get_block(ktfs_cache, (unsigned long long)current_dir_block_abs * KTFS_BLKSZ, &dir_block_ptr);
+        if (result != 0 || dir_block_ptr == NULL) {
+            kprintf("KTFS Error: Failed to retrieve data block inside ktfs_delet().\n");
+            lock_release(&ktfs_global_lock); 
+            return -EIO; 
+        }
+
+        char *entry_ptr = (char*)dir_block_ptr + offset_in_block;
+        char *block_end_ptr = (char*)dir_block_ptr + KTFS_BLKSZ;
+
+        while (entry_ptr < block_end_ptr && bytes_scanned < current_root_size) {
+            struct ktfs_dir_entry *dentry = (struct ktfs_dir_entry *)entry_ptr;
+            long current_entry_offset = bytes_scanned;
+
+            if (dentry->inode == inode_num) { // entry found
+                found_entry_offset = current_entry_offset;
+                found_entry_block_abs = current_dir_block_abs;
+            }
+
+            // check if last entry
+            if (current_entry_offset == (long)(current_root_size - sizeof(struct ktfs_dir_entry))) {
+                last_entry_offset = current_entry_offset;
+                last_entry_block_abs = current_dir_block_abs;
+                memcpy(&last_dentry_data, dentry, sizeof(struct ktfs_dir_entry)); // copy data
+            }
+
+            entry_ptr += sizeof(struct ktfs_dir_entry);
+            bytes_scanned += sizeof(struct ktfs_dir_entry);
+        }
+        cache_release_block(ktfs_cache, dir_block_ptr, 0); // release block
+    }
+
+    // fill in dentry gap if found dentry isn't last one
+    if (found_entry_offset != -1 && found_entry_offset != last_entry_offset) {
+        void *target_block_ptr = NULL;
+        result = cache_get_block(ktfs_cache, (unsigned long long)found_entry_block_abs * KTFS_BLKSZ, &target_block_ptr);
+        if (result != 0 || target_block_ptr == NULL) {
+            kprintf("KTFS Error: Failed to retrieve dentry block.\n");
+            lock_release(&ktfs_global_lock); 
+            return -EIO; 
+        }
+
+        uint32_t target_offset_in_block = (uint32_t)(found_entry_offset % KTFS_BLKSZ);
+        memcpy((char*)target_block_ptr + target_offset_in_block, &last_dentry_data, sizeof(struct ktfs_dir_entry));
+
+        cache_release_block(ktfs_cache, target_block_ptr, 1); // release dirty block
+        target_block_ptr = NULL;
+    } else if(found_entry_offset == -1) {
+        kprintf("KTFS PANIC: Couldn't find dentry for inode %u during delete.\n", inode_num);
+        lock_release(&ktfs_global_lock);
+        return -EIO;
+    }
+
+    // update root inode size
+    root_inode.size -= sizeof(struct ktfs_dir_entry);
+    result = ktfs_write_inode(root_inode_num, &root_inode);
+    if (result != 0) {
+        kprintf("KTFS Error: Failed to write root inode %u size update.\n", root_inode_num);
+        lock_release(&ktfs_global_lock);
+        return -EIO;
+    }
+
+    // flush cache
+    result = cache_flush(ktfs_cache);
+    if(result != 0) kprintf("KTFS Warning: Cache flush failed at end of ktfs_delete().\n");
+
+    lock_release(&ktfs_global_lock);
+
+    return 0;
+}
+
+// Inputs:
+//      uint8_t *bitmap_data: Ptr to raw byte data of one bitmap block
+//      uint32_t bit_index: bit index
+//      int set_to_one: bit value desired
+//
+// Outputs:
+//      int: 1 if bit modified, 0 if not modified
+// 
+// Description:
+//      Modifies a bit in a given bitmap block to the specified value.
+//
+// Side Effects:
+//      Potentially modifies a bit in a single bitmap block
+static int modify_bitmap_bit(uint8_t *bitmap_data, uint32_t bit_index, int set_to_one) {
+    uint32_t byte_index = bit_index/8;
+    uint8_t bit_mask = 1 << (bit_index %8);
+    uint8_t current_byte = bitmap_data[byte_index];
+    int bit_is_set = (current_byte & bit_mask) != 0;
+
+    if(set_to_one && !bit_is_set) {
+        // set bit
+        bitmap_data[byte_index] = current_byte | bit_mask;
+        return 1;
+    } else if(!set_to_one && bit_is_set) {
+        // clear bit
+        bitmap_data[byte_index] = current_byte & ~bit_mask;
+        return 1;
+    } else {
+        // bit already in desired state
+        return 0;
+    }
+}
+
+// Inputs:
+//      uint32_t block_num: Absolute disk block number to modify
+//      int used: 1 for block mark as used, 0 for free
+//      
+// Outputs:
+//      int: 0 for success, error code otherwise
+//
+// Description:
+//      Updates status of specific block in bitmap by modifying correct bit. 
+//      Reads and modifies relevant bitmap block via cache.
+//
+// Side Effects
+//      Calls cache_get_block and cache_release_block, calls modify_bitmap_bit,
+//      reads and potentially modifies a bitmap block in cache,
+//      can mark a block as dirty
+static int ktfs_set_block_status(uint32_t block_num, int used) {
+    // validate parameters
+    if(block_num >= ktfs_sb.block_count) {
+        kprintf("KTFS Error: Block num %u out of range.\n", block_num);
+        return -EINVAL;
+    }
+
+    // calculate bitmap block and bit within block
+    uint32_t bits_per_block = KTFS_BLKSZ * 8;
+    uint32_t bitmap_block_index = block_num / bits_per_block;
+    uint32_t bit_index_in_block = block_num % bits_per_block;
+
+    // validate calculated values
+    if(bitmap_block_index >= ktfs_sb.bitmap_block_count) {
+        kprintf("KTFS Error: Calculated bitmap block index %u out of range.\n", bitmap_block_index);
+        return -EIO;
+    }
+
+    // calculate absolute disk block number of bitmap block
+    uint32_t bitmap_disk_block_num = 1 + bitmap_block_index;
+
+    // get bitmap block through cache
+    void *bitmap_block_ptr = NULL;
+    int result = cache_get_block(ktfs_cache, (unsigned long long)bitmap_disk_block_num * KTFS_BLKSZ, &bitmap_block_ptr);
+    if(result != 0 || bitmap_block_ptr == NULL) {
+        kprintf("KTFS Error: Failed to get bitmap block %u in ktfs_set_block_status().\n", bitmap_disk_block_num);
+        return -EIO;
+    }
+
+    // modify bit
+    int changed = modify_bitmap_bit((uint8_t *)bitmap_block_ptr, bit_index_in_block, used);
+    
+    // release bitmap block
+    cache_release_block(ktfs_cache, bitmap_block_ptr, changed); // mark dirty if changed
+
+    return 0;
+}
+
+// Inputs:
+//      const uint8_t *bitmap_data: Bitmap block that we search through
+//      uint32_t block_size_bytes: Size of block
+//
+// Outputs:
+//      int: bit index of 0 in bitmap block, -1 if none are found in the given block
+//
+// Description:
+//      Returns the index of the first 0 in the given bitmap block.
+//
+// Side Effects:
+//      None
+static int find_first_zero_bit(const uint8_t *bitmap_data) {
+    for (uint32_t byte_idx = 0; byte_idx < KTFS_BLKSZ; byte_idx++) {
+        uint8_t current_byte = bitmap_data[byte_idx];
+        if (current_byte != 0xFF) {
+            for(int bit_idx=0; bit_idx < 8; bit_idx++) {
+                if (!((current_byte >> bit_idx) & 1)) {
+                    return (int)((byte_idx * 8) + bit_idx);
+                }
+            }
+        }
+    }
+    // no zero bit found
+    return -1;
+}
+
+// Inputs:
+//      uint32_t *block_num_out: Pointer to store found free block number
+//
+// Outputs:
+//      int: 0 on success, error code otherwise
+//
+// Description:
+//      Scans filesystem block bitmap sequentially to find first available block.
+//      Marks the block as used in the bitmap and returns allocated block number 
+//      through *block_num_out.
+//
+// Side Effects:
+//      Calls cache_get_block and cache_release_block, modifies value pointed to
+//      by block_num_out, modifies bit corresponding to found block in cache,
+//      marks modified bitmap block dirty in cache
+static int ktfs_find_free_block(uint32_t *block_num_out) {
+    // validate parameters
+    if (!block_num_out) return -EINVAL;
+
+    // start searching after metadata blocks
+    uint32_t first_data_block = 1 + ktfs_sb.bitmap_block_count + ktfs_sb.inode_block_count;
+    uint32_t bits_per_block = KTFS_BLKSZ * 8;
+
+    // iterate through bitmap blocks
+    for(uint32_t bitmap_block_idx = 0; bitmap_block_idx < ktfs_sb.bitmap_block_count; bitmap_block_idx++) {
+        uint32_t bitmap_disk_block_num = 1 + bitmap_block_idx;
+
+        // get bitmap block from cache
+        void *bitmap_block_ptr = NULL;
+        int result = cache_get_block(ktfs_cache, (unsigned long long)bitmap_disk_block_num * KTFS_BLKSZ,
+                        &bitmap_block_ptr);
+        if(result != 0 || bitmap_block_ptr == NULL) {
+            kprintf("KTFS Error: Failed to get bitmap block %u in ktfs_find_free_block().\n", bitmap_disk_block_num);
+            return -EIO;
+        }
+
+        // scan block for zero bit
+        int bit_index_in_block = find_first_zero_bit((uint8_t*)bitmap_block_ptr);
+
+        if(bit_index_in_block != -1) {
+            // found 0 in bitmap block
+            uint32_t potential_block_num = (bitmap_block_idx * bits_per_block) + bit_index_in_block;
+
+            // ensure found block is in valid range
+            if(potential_block_num < ktfs_sb.block_count && potential_block_num >= first_data_block) {
+                int changed = modify_bitmap_bit((uint8_t *)bitmap_block_ptr, bit_index_in_block, 1); // set used
+
+                // release bitmap block
+                cache_release_block(ktfs_cache, bitmap_block_ptr, 1); // mark dirty
+
+                *block_num_out = potential_block_num;
+
+                return 0;
+            } else {
+                // check next block
+                kprintf("KTFS Warning: Found zero bit for invalid block %u (Metadata or OOB).\n", 
+                        potential_block_num);
+            }
+
+        }
+        // no usable free bit in this bitmap block or found but invalid
+        cache_release_block(ktfs_cache, bitmap_block_ptr, 0);
+    }
+
+    kprintf("KTFS Error: No free data blocks found.\n");
+
+    return -ENODATABLKS;
+}
+
+// Inputs:
+//      None
 // Outputs:
 //      0 on success, negative error code on failure
 //

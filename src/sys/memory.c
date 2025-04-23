@@ -256,7 +256,10 @@ void memory_init(void) {
         heap_start, heap_end, (heap_end - heap_start) / 1024);
     
     // TODO: Initialize the free chunk list here
-
+    //One page chunk is allocated with pages from the end of the heap to the end of RAM
+    free_chunk_list = kmalloc(sizeof(struct page_chunk));
+    free_chunk_list->next = NULL;
+    free_chunk_list->pagecnt = (RAM_END - heap_end);
     
     // Allow supervisor to access user memory. We could be more precise by only
     // enabling supervisor access to user memory when we are explicitly trying
@@ -307,6 +310,43 @@ mtag_t discard_active_mspace(void) {
     return prev;
 }
 
+//Helper function that walks through the page table for the current address space
+//Walks to the index of the provided virtual address and returns if
+struct pte * help_ptab_walk(uintptr_t vma){
+    //Use the active memory space to find the root page table for this mspace
+    mtag_t curr_mspace = active_mspace();
+    struct pte * ptab_root = mtag_to_ptab(curr_mspace);
+    //If there is no root table, create one
+    if(ptab_root == NULL){
+        void * new_root_page = alloc_phys_page();
+        *ptab_root = ptab_pte(new_root_page, 0);
+    }
+
+    //Use VPN2 of vma to find lvl 1 page subtable ptr
+    char * root_page = pageptr(ptab_root->ppn);
+    struct pte * ptab_sub1 = &root_page[sizeof(struct pte) * VPN2(vma)];
+    //If there is no sub1 table, create one
+    if(ptab_sub1 == NULL){
+        void * new_sub1_page = alloc_phys_page();
+        *ptab_sub1 = ptab_pte(new_sub1_page, 0);
+    }
+
+    //Use VPN1 of vma to find lvl 0 page subtable ptr 
+    char * sub1_page = pageptr(ptab_sub1->ppn);
+    struct pte * ptab_sub0 = &sub1_page[sizeof(struct pte) * VPN1(vma)];
+    //If there is no sub0 table, create one
+    if(ptab_sub0 == NULL){
+        void * new_sub0_page = alloc_phys_page();
+        *ptab_sub0 = ptab_pte(new_sub0_page, 0);
+    }
+
+    //Use VPN0 of vma to find ptr to pte to return
+    char * sub0_page = pageptr(ptab_sub0->ppn);
+    struct pte * ptab_vaddr = &sub0_page[sizeof(struct pte) * VPN0(vma)];
+
+    return ptab_vaddr;
+}
+
 // The map_page() function maps a single page into the active address space at
 // the specified address. The map_range() function maps a range of contiguous
 // pages into the active address space. Note that map_page() is a special case
@@ -318,22 +358,74 @@ mtag_t discard_active_mspace(void) {
 // mapping megapages and gigapages.
 
 void * map_page(uintptr_t vma, void * pp, int rwxug_flags) {
-    return NULL;
+    //Use helper function to find pointer to pte in page table to map pp to
+    struct pte * map_pte = help_ptab_walk(vma);
+
+    //Sets PPN and flags of pte, automatically sets V, D, A flags
+    *map_pte = leaf_pte(pp, rwxug_flags);
+
+    //Returns newly mapped virtual address
+    return (void *) vma;
 }
 
 void * map_range(uintptr_t vma, size_t size, void * pp, int rwxug_flags) {
-    return NULL; 
+    //Size is in bytes, round up to nearest PAGE_NUM to determine pages to map
+    size_t size_pagediv = ROUND_UP(size, PAGE_SIZE);
+
+    //For each page in map_range, call map_page with necessary offsets
+    for(size_t offset = 0; offset < size_pagediv; offset += PAGE_SIZE){
+        map_page(vma+offset, pp+offset, rwxug_flags);
+    }
+
+    return (void *) vma; 
 }
 
 void * alloc_and_map_range(uintptr_t vma, size_t size, int rwxug_flags) {
-    return NULL; 
+    //Call alloc_phys_pages with cnt determined by size/PAGE_SIZE rounded up
+    unsigned int cnt = ROUND_UP(size, PAGE_SIZE)/PAGE_SIZE;
+    void * pp_chunk = alloc_phys_pages(cnt);
+
+    //Call map range on the chunk of allocated physical memory
+    map_range(vma, size, pp_chunk, rwxug_flags);
+
+    return (void *) vma; 
 }
 
 void set_range_flags(const void * vp, size_t size, int rwxug_flags) {
+    //Round size up to the nearest page and cast vp as vma
+    size_t size_pagediv = ROUND_UP(size, PAGE_SIZE);
+    uintptr_t vma = (uintptr_t)vp;
+
+    //Loop through the page table entries in the range and set their flags
+    //Automatically sets valid, returns an error if any ptes were invalid
+    for(size_t offset = 0; offset < size_pagediv; offset += PAGE_SIZE){
+        struct pte * pte_walk = help_ptab_walk(vma+offset);
+        if(!PTE_VALID(*pte_walk)){
+            kprintf("set_range_flags(): Error, called on invalid page table entry");
+            return;
+        }
+        pte_walk->flags = rwxug_flags | PTE_V;
+    }
     return; 
 }
 
 void unmap_and_free_range(void * vp, size_t size) {
+    //Round size up to the nearest page and cast vp as vma
+    size_t size_pagediv = ROUND_UP(size, PAGE_SIZE);
+    uintptr_t vma = (uintptr_t)vp;
+
+    //Loop through the page table entries in the range sets pte to NULL and frees their pages
+    //Returns an error if any ptes were invalid
+    for(size_t offset = 0; offset < size_pagediv; offset += PAGE_SIZE){
+        struct pte * pte_walk = help_ptab_walk(vma+offset);
+        if(!PTE_VALID(*pte_walk)){
+            kprintf("unmap_and_free_range(): Error, tying to unmap unitialized page table entry");
+            return;
+        }
+        void * page_ptr = pageptr(pte_walk->ppn);
+        *pte_walk = null_pte();
+        free_phys_page(page_ptr);
+    }
     return; 
 }
 
@@ -422,7 +514,22 @@ unsigned long free_phys_page_count(void) {
 }
 
 int handle_umode_page_fault(struct trap_frame * tfr, uintptr_t vma) {
-    return 0; // no handled
+    //If the vma is outside of the user range or already allocated, return 0
+    if(vma >= USER_END || vma < USER_START){
+        kprintf("handle_umode_page_fault(): Error, user trying to claim page outside of user memory");
+        return 0;
+    }
+    struct pte * pte_add = help_ptab_walk(vma);
+    if(PTE_VALID(*pte_add)){
+        kprintf("handle_umode_page_fault(): Error, user trying to claim memory already claimed");
+        return 0;
+    }
+
+    //VMA is valid, use allocate and map it to carry out lazy allocation
+    void * phys_page = alloc_phys_page();
+    map_page(vma, phys_page, 0);
+
+    return 1; // trap handled
 }
 
 
