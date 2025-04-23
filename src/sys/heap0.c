@@ -16,6 +16,7 @@
 
 #include "conf.h"
 #include "heap.h"
+#include "memory.h"
 #include "string.h"
 #include "riscv.h"
 #include "assert.h"
