@@ -22,6 +22,7 @@
 #include "io.h"
 #include "string.h"
 #include "thread.h"
+#include "thread.c"
 #include "riscv.h"
 #include "trap.h"
 #include "memory.h"
@@ -64,6 +65,24 @@ char procmgr_initialized = 0;
 // EXPORTED FUNCTION DEFINITIONS
 //
 
+// Inputs:
+//      None
+//
+// Outputs:
+//      None
+//
+// Description:
+//      Initializes process management system. Creates the initial process
+//      structure for main kernel thread running at boot. Associates
+//      the thread with the process structure and initial kernel memory space.
+//      Initializes process's I/O table to be empty. Marks process
+//      manager as initialized. Only called once.
+//
+// Side Effects:
+//      Initializes main_proc structure and proctab array, calls running_thread(),
+//      calls active_mspace() for memory space tag, calls thread_set_process(),
+//      sets initialized flag to 1
+//
 void procmgr_init(void) {
     assert (memory_initialized && heap_initialized);
     assert (!procmgr_initialized);
@@ -71,12 +90,92 @@ void procmgr_init(void) {
     main_proc.idx = 0;
     main_proc.tid = running_thread();
     main_proc.mtag = active_mspace();
+
+    // initialize I/O table
+    for(int i=0; i<PROCESS_IOMAX; i++) {
+        main_proc.iotab[i] = NULL;
+    }
+
     thread_set_process(main_proc.tid, &main_proc);
     procmgr_initialized = 1;
 }
 
 int process_exec(struct io * exeio, int argc, char ** argv) {
-    return 0; 
+    int result = 0;
+    struct process *proc = current_process();
+    struct thread *thr = NULL;
+    uintptr_t entry_point = 0; // for elf entry point
+    void *user_stack_phys_page = NULL;
+    int stack_size = 0;
+    struct trap_frame tf;
+    void* kernel_sp = NULL;
+
+    // get thread struct
+    thr = thread_get(proc->tid);
+    if(!thr) panic("process_exec: Cannot find thread");
+    kernel_sp = thr->stack_anchor;
+    if(!kernel_sp) panic("proces_exec: Thread has NULL stack pointer");
+
+    // prepare mem space
+    unmap_and_free_range((void*)UMEM_START_VMA, UMEM_END_VMA - UMEM_START_VMA);
+
+    // load elf executable
+    result = elf_load(exeio, proc->mtag, &entry_point, NULL);
+    if(result != 0) {
+        kprintf("process_exec: Error - elf_load failed.\n");
+        return result;
+    }
+
+    // allocate and prepare user stack
+    user_stack_phys_page = alloc_phys_page();
+    if(user_stack_phys_page == NULL) {
+        kprintf("process_exec: Error - Failed to allocate physical page for user stack.\n");
+        return -ENOMEM;
+    }
+
+    // map physical page to top of user memory
+    uintptr_t user_stack_vma_top = UMEM_END_VMA;
+    uintptr_t user_stack_vma_base = user_stack_vma_top - PAGE_SIZE;
+    
+    // map with user R/W perms
+    void* map_result = map_page(user_stack_vma_base, user_stack_phys_page, PTE_U | PTE_W | PTE_R);
+    if(map_result == NULL) {
+        kprintf("process_exec: Error - Failed to map user stack page.\n");
+        free_phys_page(user_stack_phys_page);
+        return -EIO;
+    }
+
+    // build argument list on stack page
+    stack_size = build_stack(user_stack_phys_page, argc, argv);
+    if(stack_size < 0) {
+        kprint("process_exec: Error - build_stack failed.\n");
+        unmap_and_free_range((void*)user_stack_vma_base, PAGE_SIZE);
+        return -ENOMEM;
+    }
+
+    // calculate final user stack pointer val
+    uintptr_t user_sp = user_stack_vma_top - stack_size;
+    uintptr_t user_argv_addr = user_stack_vma_top - stack_size;
+
+    // prepare trap fram for user mode jump
+    memset(&tf, 0, sizeof(tf));
+
+    tf.sp = (void*) user_sp;
+    tf.a0 = (long) argc;
+    tf.a1 = (long) user_argv_addr;
+
+    tf.sepc = (void*) entry_point;
+
+    // set status register for return to user mode
+    unsigned long sstatus = csrc_sstatus;
+    sstatus &= ~RISCV_SSTATUS_SPP;
+    sstatus |= RISCV_SSTATUS_SPIE;
+    tf.sstatus = (long)sstatus;
+
+    trap_frame_jump(&tf);
+
+    panic("process_exec: tramp_fram_jump returned unexpected");
+    return -EIO; 
 }
 
 int process_fork(const struct trap_frame * tfr) {
