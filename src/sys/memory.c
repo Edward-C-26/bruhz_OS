@@ -301,12 +301,17 @@ mtag_t discard_active_mspace(void) {
 
 //Helper function that walks through the page table for the current address space
 //Walks to the index of the provided virtual address and returns if
-struct pte * help_ptab_walk(uintptr_t vma){
+//Int create makes function create new levels to page table if they don't exist
+//If int=0, no new levels will be created and the function will return if it is invalid
+struct pte * help_ptab_walk(uintptr_t vma, int create){
     //Use the active memory space to find the root page table for this mspace
     mtag_t curr_mspace = active_mspace();
     struct pte * ptab_root = mtag_to_ptab(curr_mspace);
     //If there is no root table, create one
     if(ptab_root == NULL){
+        if(!create){
+            return NULL;
+        }
         void * new_root_page = alloc_phys_page();
         *ptab_root = ptab_pte(new_root_page, 0);
     }
@@ -316,6 +321,9 @@ struct pte * help_ptab_walk(uintptr_t vma){
     struct pte * ptab_sub1 = &root_page[sizeof(struct pte) * VPN2(vma)];
     //If there is no sub1 table, create one
     if(ptab_sub1 == NULL){
+        if(!create){
+            return NULL;
+        }
         void * new_sub1_page = alloc_phys_page();
         *ptab_sub1 = ptab_pte(new_sub1_page, 0);
     }
@@ -325,6 +333,9 @@ struct pte * help_ptab_walk(uintptr_t vma){
     struct pte * ptab_sub0 = &sub1_page[sizeof(struct pte) * VPN1(vma)];
     //If there is no sub0 table, create one
     if(ptab_sub0 == NULL){
+        if(!create){
+            return NULL;
+        }
         void * new_sub0_page = alloc_phys_page();
         *ptab_sub0 = ptab_pte(new_sub0_page, 0);
     }
@@ -348,7 +359,8 @@ struct pte * help_ptab_walk(uintptr_t vma){
 
 void * map_page(uintptr_t vma, void * pp, int rwxug_flags) {
     //Use helper function to find pointer to pte in page table to map pp to
-    struct pte * map_pte = help_ptab_walk(vma);
+    //Create argument is set to 1 so that page table subtables are created if needed
+    struct pte * map_pte = help_ptab_walk(vma, 1);
 
     //Sets PPN and flags of pte, automatically sets V, D, A flags
     *map_pte = leaf_pte(pp, rwxug_flags);
@@ -386,14 +398,17 @@ void set_range_flags(const void * vp, size_t size, int rwxug_flags) {
     uintptr_t vma = (uintptr_t)vp;
 
     //Loop through the page table entries in the range and set their flags
-    //Automatically sets valid, returns an error if any ptes were invalid
+    //Automatically sets valid, skips over unmapped, null, and invalid ptes
     for(size_t offset = 0; offset < size_pagediv; offset += PAGE_SIZE){
-        struct pte * pte_walk = help_ptab_walk(vma+offset);
-        if(!PTE_VALID(*pte_walk)){
-            kprintf("set_range_flags(): Error, called on invalid page table entry");
-            return;
+        struct pte * pte_walk = help_ptab_walk(vma+offset, 0);
+        if(pte_walk == NULL){
+            //Invalid or uninitialized vma, go to next loop iteration
+            continue;
         }
-        pte_walk->flags = rwxug_flags | PTE_V;
+        //If pte is not a null pte, set its flags
+        if(PTE_VALID(*pte_walk)){
+            pte_walk->flags = rwxug_flags | PTE_V;
+        }
     }
     return; 
 }
@@ -404,16 +419,19 @@ void unmap_and_free_range(void * vp, size_t size) {
     uintptr_t vma = (uintptr_t)vp;
 
     //Loop through the page table entries in the range sets pte to NULL and frees their pages
-    //Returns an error if any ptes were invalid
+    //Skips over invalid or uninitialized pages
     for(size_t offset = 0; offset < size_pagediv; offset += PAGE_SIZE){
-        struct pte * pte_walk = help_ptab_walk(vma+offset);
-        if(!PTE_VALID(*pte_walk)){
-            kprintf("unmap_and_free_range(): Error, tying to unmap unitialized page table entry");
-            return;
+        struct pte * pte_walk = help_ptab_walk(vma+offset, 0);
+        if(pte_walk == NULL){
+            //Invalid or uninitialized vma, go to next loop iteration
+            continue;
         }
-        void * page_ptr = pageptr(pte_walk->ppn);
-        *pte_walk = null_pte();
-        free_phys_page(page_ptr);
+        //If pte is not a null pte, unmap and free it
+        if(PTE_VALID(*pte_walk)){
+            void * page_ptr = pageptr(pte_walk->ppn);
+            *pte_walk = null_pte();
+            free_phys_page(page_ptr);
+        }
     }
     return; 
 }
@@ -444,7 +462,7 @@ int handle_umode_page_fault(struct trap_frame * tfr, uintptr_t vma) {
         kprintf("handle_umode_page_fault(): Error, user trying to claim page outside of user memory");
         return 0;
     }
-    struct pte * pte_add = help_ptab_walk(vma);
+    struct pte * pte_add = help_ptab_walk(vma, 1);
     if(PTE_VALID(*pte_add)){
         kprintf("handle_umode_page_fault(): Error, user trying to claim memory already claimed");
         return 0;
