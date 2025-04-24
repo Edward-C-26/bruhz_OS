@@ -111,7 +111,7 @@ int process_exec(struct io * exeio, int argc, char ** argv) {
     void* kernel_sp = NULL;
 
     // get thread struct
-    thr = thread_get(proc->tid);
+    thr = thrtab[proc->tid];
     if(!thr) panic("process_exec: Cannot find thread");
     kernel_sp = thr->stack_anchor;
     if(!kernel_sp) panic("proces_exec: Thread has NULL stack pointer");
@@ -148,7 +148,7 @@ int process_exec(struct io * exeio, int argc, char ** argv) {
     // build argument list on stack page
     stack_size = build_stack(user_stack_phys_page, argc, argv);
     if(stack_size < 0) {
-        kprint("process_exec: Error - build_stack failed.\n");
+        kprintf("process_exec: Error - build_stack failed.\n");
         unmap_and_free_range((void*)user_stack_vma_base, PAGE_SIZE);
         return -ENOMEM;
     }
@@ -167,12 +167,12 @@ int process_exec(struct io * exeio, int argc, char ** argv) {
     tf.sepc = (void*) entry_point;
 
     // set status register for return to user mode
-    unsigned long sstatus = csrc_sstatus;
+    unsigned long sstatus = (unsigned long)csrr_sstatus();
     sstatus &= ~RISCV_SSTATUS_SPP;
     sstatus |= RISCV_SSTATUS_SPIE;
     tf.sstatus = (long)sstatus;
 
-    trap_frame_jump(&tf);
+    trap_frame_jump(&tf, kernel_sp);
 
     panic("process_exec: tramp_fram_jump returned unexpected");
     return -EIO; 
@@ -182,8 +182,49 @@ int process_fork(const struct trap_frame * tfr) {
     return 0; 
 }
 
+// Inputs:
+//      None
+//
+// Outputs:
+//      None
+//
+// Description:
+//      Cleans up a finished process by reclaiming the resources of the process
+//      Checks that the process is not main and then frees IO objects from the 
+//      io table, and calls thread_exit on the thread associated with 
+//      the process
+//
+// Side Effects:
+//      Closes any io objects in the table of the process, frees process struct
+//      Calls thread_exit()
+//
 void process_exit(void) {
-    return; 
+    //Check if the current process is the main process and panic if so
+    struct process *proc = current_process();
+    if(proc->tid == 0){
+        panic("process_exit: Exiting from main process");
+    }
+
+    //Close all non-NULL io objects in the table of the process
+    for(int i = 0; i < PROCESS_IOMAX; i++){
+        if(proc->iotab[i] != NULL){
+            ioclose(proc->iotab[i]);
+        }
+    }
+
+    //Flush the cache
+    int res = fsflush();
+    if(res < 0){
+        kprintf("process_exit: Error with cache flush");
+    }
+
+    //Remove process from proctab
+    proctab[proc->tid] = NULL;
+
+    //Free the process struct and exit the current thread
+    kfree(proc);
+    thread_exit();
+    
 }
 
 // INTERNAL FUNCTION DEFINITIONS

@@ -15,7 +15,7 @@
 
 #include "heap.h"
 #include "fs.h"
-#include "ioimpl.h"
+#include "io.h"
 #include "ktfs.h"
 #include "error.h"
 #include "thread.h"
@@ -442,8 +442,8 @@ static int ktfs_find_inode_by_name(const char *name, uint16_t *inode_num_out) {
 //
 //  Description:
 //      Opens an existing file given a name. Finds the file inode number through
-//      root directory, allocating a ktfs_file struct, reads the file's inode data into
-//      the struct, and returns pointer to struct io within allocated ktfs_file struct.
+//      root directory, allocating a ktfs_file struct, wraps internal I/O with create_seekable_io
+//      and returns seekable handle with ioptr.
 //
 // Side Effects:
 //      Calls ktfs_find_inode_by_name, calls ktfs_find_free_file_slot, calls ktfs_read_inode,
@@ -454,6 +454,9 @@ int ktfs_open(const char * name, struct io ** ioptr) {
     int result = 0;
     uint16_t target_inode_num = 0;
     int file_slot_idx = -1;
+    struct ktfs_file *kf = NULL;
+    struct io *raw_ktfs_io = NULL;
+    struct io *seekable_io = NULL;
 
     // validate parameters
     if (!ioptr || !name || *name == '\0') {
@@ -479,11 +482,6 @@ int ktfs_open(const char * name, struct io ** ioptr) {
     // find inode number given name
     result = ktfs_find_inode_by_name(name, &target_inode_num);
     if (result != 0) {
-        if (result == -ENOENT) {
-             kprintf("KTFS Info: File '%s' not found.\n", name);
-        } else {
-             kprintf("KTFS Error: Failed to find inode for '%s' (%d).\n", name, result);
-        }
         return result;
     }
     // kprintf("DEBUG: Found inode %u for file '%s'\n", target_inode_num, name);
@@ -499,7 +497,7 @@ int ktfs_open(const char * name, struct io ** ioptr) {
     }
 
     // get pointer to allocated slot
-    struct ktfs_file *kf = &ktfs_open_files[file_slot_idx];
+    kf = &ktfs_open_files[file_slot_idx];
 
     // initialize file struct
     lock_acquire(&kf->lock);
@@ -525,6 +523,20 @@ int ktfs_open(const char * name, struct io ** ioptr) {
     // kf->flags set by find_free_file_slot
     kf->io.intf = &ktfs_file_iointf;
     kf->io.refcnt = 1;
+
+    // get pointer to raw io struct
+    raw_ktfs_io = &kf->io;
+
+    // wrap with seekio
+    seekable_io = create_seekable_io(raw_ktfs_io);
+    if(seekable_io == NULL) {
+        kprintf("KTFS Error: Failed to create seekable IO wrapper.\n");
+        lock_release(&kf->lock);
+        lock_acquire(&ktfs_global_lock);
+        kf->flags = 0;
+        lock_release(&ktfs_global_lock);
+        return -ENOMEM;
+    }
 
     // set output pointer
     *ioptr = &kf->io;

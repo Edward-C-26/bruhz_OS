@@ -1,5 +1,5 @@
 #include "conf.h"
-#include "heap.h"
+//#include "heap.h"
 #include "console.h"
 #include "elf.h"
 #include "assert.h"
@@ -11,24 +11,28 @@
 #include "dev/uart.h"
 #include "intr.h"
 #include "dev/virtio.h"
+#include "memory.h"
+#include "process.h"
 
 #define VIRTIO_MMIO_STEP (VIRTIO1_MMIO_BASE-VIRTIO0_MMIO_BASE)
 extern char _kimg_end[]; 
 
 void main(void) {
     struct io *blkio;
-    struct io *termio;
+    //struct io *termio;
     struct io *trekio;
     int result;
     int i;
-    //int tid;
-    //void (*exe_entry)(struct io*);
 
     console_init();
     devmgr_init();
     intrmgr_init();
+
+    memory_init();
+    procmgr_init();
+
     thrmgr_init();
-    heap_init(_kimg_end, UMEM_START); 
+    //heap_init(_kimg_end, UMEM_START); 
     uart_attach((void*)UART0_MMIO_BASE, UART0_INTR_SRCNO+0);
     uart_attach((void*)UART1_MMIO_BASE, UART0_INTR_SRCNO+1);
     rtc_attach((void*)RTC_MMIO_BASE);
@@ -48,50 +52,29 @@ void main(void) {
     result = fsmount(blkio);
     if (result < 0) {
         kprintf("Error: %d\n", result);
+        ioclose(blkio);
         panic("Failed to mount filesystem\n");
     }
 
-    result = open_device("uart", 1, &termio);
-    if (result < 0) {
-        kprintf("Error: %d\n", result);
-        panic("Failed to open UART\n");
-    }
+    // result = open_device("uart", 1, &termio);
+    // if (result < 0) {
+    //     kprintf("Error: %d\n", result);
+    //     panic("Failed to open UART\n");
+    // }
 
     
     result = fsopen("trek", &trekio);
-    if (result < 0) {
+    if (result < 0 || trekio == NULL) {
         kprintf("Error: %d\n", result);
         panic("Failed to open trek\n");
     }
 
+    char *dummy_argv[] = {"trek", NULL};
+    int dummy_argc = 1;
 
-    // TODO:
-    // 1. Load the trek file into memory
-
-    //Read trek file size in bytes
-    //int trek_sz = 0;
-    //result = ioctl(trekio, IOCTL_GETEND, &trek_sz);
-    //if(!result)
-    //    kprintf("Size of Trek File: %u", trek_sz);
-    //else
-    //    kprintf("Failed to get Trek File Size");
-
-    //Run ELF load on the trek io
-    /*
-    elf_load(trekio, &exe_entry);
-    if(!result)
-        kprintf("Entry pointer to trek: %x", exe_entry);
-    else
-        kprintf("Failed load ELF for trek");
-    */
-
-    // 2. Verify the loading of the file into memory
-
-    // 3. Run trek on a new thread
-    //tid = thread_spawn("trek", exe_entry, termio);
-    //assert(0 < tid);
-
-    // 4. Verify that the thread was able to run properly, if it was have the main thread wait for trek to finish
-    //thread_join(tid);
-    //kprintf("Trek run succesfully");
+    result = process_exec(trekio, dummy_argc, dummy_argv);
+    // shouldn't return
+    kprintf("process_exec failed with error: %d\n", result);
+    ioclose(trekio);
+    panic("process_exec failed");
 }
