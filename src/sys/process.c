@@ -212,6 +212,12 @@ void process_exit(void) {
         }
     }
 
+    //Flush the cache
+    int res = ktfs_flush();
+    if(res < 0){
+        kprintf("process_exit: Error with cache flush");
+    }
+
     //Free the process struct and exit the current thread
     kfree(proc);
     thread_exit();
