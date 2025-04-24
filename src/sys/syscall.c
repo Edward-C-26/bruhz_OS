@@ -388,7 +388,67 @@ long syswrite(int fd, const void * buf, size_t len) {
 
 
 int sysioctl(int fd, int cmd, void * arg) {
-    return -ENOTSUP;
+    struct process *proc = current_process();
+    if (fd < 0 || fd >= PROCESS_IOMAX || proc->iotab[fd]) {
+        return -EBADFD;
+    }
+    if (!buf || bufsz == 0) {
+        return -EINVAL;
+    }
+
+    struct io *io = proc->fd_table[fd];
+    int toReturn = 0;
+
+    if (!io || !io->intf || !io->intf->cntl) {
+        return -EINVAL;
+    }
+
+    void *arg2 = NULL;
+    size_t arg_size = 0;
+
+    switch(cmd) {
+        case IOCTL_GETBLKSZ:
+        case IOCTL_GETPOS:
+        case IOCTL_GETEND:
+            break;
+        case IOCTL_SETPOS:
+        case IOCTL_SETEND:
+            arg_size = sizeof(unsigned long long);
+            break;
+        default:
+            break;
+    }
+
+    if (arg_size > 0) {
+        arg2 = kmalloc(arg_size);
+        if (!arg2) return -EINVAL;
+        if (memcpy(arg, arg2, arg_size)) {
+            kfree(arg2);
+            return -EINVAL;
+        }
+    } else {
+        arg2 = arg;
+    }
+
+    toReturn = io->intf->cntl(io, cmd, arg2);
+
+    if (toReturn >= 0) {
+        switch(cmd) {
+            case IOCTL_GETBLKSZ:
+            case IOCTL_GETPOS:
+            case IOCTL_GETEND: 
+                if (memcpy(arg2, arg, arg_size)) {
+                    ret = -EINVAL;
+                }
+                break;
+        }
+    }
+
+    if (arg_size > 0) {
+        kfree(arg2);
+    }
+
+    return toReturn;
 }
 
 
