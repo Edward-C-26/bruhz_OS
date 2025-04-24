@@ -60,23 +60,113 @@ static int sysfsdelete(const char* name);
 //
 
 
-
-void handle_syscall(struct trap_frame * tfr) {    
+// Inputs:
+//      struct trap_fram * tfr: trap frame when exception handler calls this function
+//
+// Outputs:
+//      None
+//
+// Description:
+//      Updates sepc and calls the internal syscall() function, 
+//      stores results in a0 of trap frame
+//
+// Side Effects:
+//      Modifies trap frame and calls syscall()
+//
+void handle_syscall(struct trap_frame * tfr) {  
+    //Continue from next instruction
+    tfr->sepc += 4;
+    
+    //Call the syscall, store its output in a0, and return
+    tfr->a0 = syscall(tfr);
+    return;
 }
 
 // INTERNAL FUNCTION DEFINITIONS
 //
 
 
-
+// Inputs:
+//      struct trap_fram * tfr: trap frame from handle_syscall()
+//
+// Outputs:
+//      int64_t: output of specific syscall or negative if error
+//
+// Description:
+//      Uses a switch statement on a7 from trap frame to call a specific syscall function
+//      Uses trap frame entries a0-a6 as inputs and returns the output
+//      If the number in a7 is invalid, returns a negative number
+//
+// Side Effects:
+//      Calls a specific syscall function
+//
 int64_t syscall(const struct trap_frame * tfr) {
-    return -ENOTSUP;
+    //Switch statement calls syscall function base on number in a7 of trap frame
+    //Returns output of the syscall function
+    switch(tfr->a7){
+        case SYSCALL_EXIT:
+            return sysexit();
+            break;
+        case SYSCALL_EXEC:
+            return sysexec((int)tfr->a0, (int)tfr->a1, (char **)tfr->a2);
+            break;
+        case SYSCALL_FORK:
+            return sysfork(tfr);
+            break;
+        case SYSCALL_WAIT:
+            return syswait((int)tfr->a0);
+            break;
+        case SYSCALL_PRINT: 
+            return sysprint((const char *)tfr->a0);
+            break;
+        case SYSCALL_USLEEP:
+            return sysusleep((unsigned long)tfr->a0);
+            break;
+        case SYSCALL_DEVOPEN:
+            return sysdevopen((int)tfr->a0, (const char *)tfr->a1, (int)tfr->a2);
+            break;
+        case SYSCALL_FSOPEN:
+            return sysfsopen((int)tfr->a0, (const char *)tfr->a1);
+            break;
+        case SYSCALL_CLOSE:
+            return sysclose((int)tfr->a0);
+            break;
+        case SYSCALL_READ:
+            return sysread((int)tfr->a0, (void *)tfr->a1, (size_t)tfr->a2);
+            break;
+        case SYSCALL_WRITE:
+            return syswrite((int)tfr->a0, (void *)tfr->a1, (size_t)tfr->a2);
+            break;
+        case SYSCALL_IOCTL:
+            return sysioctl((int)tfr->a0, (int)tfr->a1, (void *)tfr->a2);
+            break;
+        case SYSCALL_PIPE:
+            return syspipe((int *)tfr->a0, (int *)tfr->a1);
+            break;
+        default:
+            return -ENOTSUP;    //If a7 doesn't match supported functions, return error
+            break;
+
+    }
 }
 
 
 
-
+// Inputs:
+//      None
+//
+// Outputs:
+//      None
+//
+// Description:
+//      Exits the current process by calling process_exit()
+//
+// Side Effects:
+//      Exits the current process
+//
 int sysexit(void) {
+    //Exit the current process
+    process_exit();
     return 0; 
 }
 
@@ -93,9 +183,27 @@ int sysfork(const struct trap_frame * tfr) {
     return 0; 
 }
 
-
+// Inputs:
+//      int tid: thread ID of child process to wait for exit
+//
+// Outputs:
+//      int: thread ID of child process exited
+//
+// Description:
+//      Calls thread_join to wait for the child process with specified tid to exit
+//      If tid=0 waits for any child of current process to exit, if no children or
+//      specified child process DNE then returns error
+//
+// Side Effects:
+//      Calls thread_join() which can yield control of current thread and reclaim
+//      exited child threads
+//
 int syswait(int tid) {
-    return -EINVAL;
+    //Call thread_join() and retun the thread ID of exited child process, 
+    //if no child processes or tid is not child return error value
+    int rid = thread_join(tid);
+    if(rid < 0) return -ECHILD;
+    return rid;
 }
 
 
@@ -104,8 +212,25 @@ int sysprint(const char * msg) {
     return 0;
 }
 
-
+// Inputs:
+//      unsigned long us: Number of microseconds to sleep for
+//
+// Outputs:
+//      int: return 0 on completion
+//
+// Description:
+//      If the timer is not already initialized, initialize it
+//      Use an alarm to sleep the process for us many microseconds
+//
+// Side Effects:
+//      Will initialize the timer if not already done
+//      Creates an alarm and yields control of process to sleep
+//
 int sysusleep(unsigned long us) {
+    //Use an alarm to sleep for us microseconds, initialize the timer if needed
+    if(!timer_initialized)
+        timer_init();
+    sleep_us(us);
     return 0;
 }
 
@@ -151,15 +276,47 @@ int syspipe(int * wfdptr, int * rfdptr) {
 }
 
 
-
+// Inputs:
+//      const char * name: Name of file to create in fs
+//
+// Outputs:
+//      int: return 0 if succesful and negative value if error
+//
+// Description:
+//      Create a new file of size 0 in the filesystem with the specified name
+//      If an error occurs, return a negative value
+//
+// Side Effects:
+//      calls ktfs_create()
+//
 int sysfscreate(const char* name) {
-    return 0; 
+    int res = ktfs_create(name);
+    if (res < 0){
+        kprintf("sysfscreate: Error");
+    }
+    return res; 
 }
 
 
 
-
+// Inputs:
+//      const char * name: Name of file to delete from
+//
+// Outputs:
+//      int: return 0 if succesful and negative value if error
+//
+// Description:
+//      Delete a file in the filesystem with the specified name
+//      If an error occurs, return a negative value
+//
+// Side Effects:
+//      calls ktfs_delete()
+//
 int sysfsdelete(const char* name) {
-    return 0; 
+    int res = ktfs_delete(name);
+    if (res < 0){
+        kprintf("sysfsdelete: Error");
+    }
+    return res; 
 }
 

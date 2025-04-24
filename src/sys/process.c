@@ -111,7 +111,7 @@ int process_exec(struct io * exeio, int argc, char ** argv) {
     void* kernel_sp = NULL;
 
     // get thread struct
-    thr = thread_get(proc->tid);
+    thr = thrtab[proc->tid];
     if(!thr) panic("process_exec: Cannot find thread");
     kernel_sp = thr->stack_anchor;
     if(!kernel_sp) panic("proces_exec: Thread has NULL stack pointer");
@@ -148,7 +148,7 @@ int process_exec(struct io * exeio, int argc, char ** argv) {
     // build argument list on stack page
     stack_size = build_stack(user_stack_phys_page, argc, argv);
     if(stack_size < 0) {
-        kprint("process_exec: Error - build_stack failed.\n");
+        kprintf("process_exec: Error - build_stack failed.\n");
         unmap_and_free_range((void*)user_stack_vma_base, PAGE_SIZE);
         return -ENOMEM;
     }
@@ -167,7 +167,7 @@ int process_exec(struct io * exeio, int argc, char ** argv) {
     tf.sepc = (void*) entry_point;
 
     // set status register for return to user mode
-    unsigned long sstatus = csrc_sstatus;
+    unsigned long sstatus = (unsigned long)csrr_sstatus();
     sstatus &= ~RISCV_SSTATUS_SPP;
     sstatus |= RISCV_SSTATUS_SPIE;
     tf.sstatus = (long)sstatus;
@@ -212,11 +212,19 @@ void process_exit(void) {
         }
     }
 
+    //Flush the cache
+    int res = fsflush();
+    if(res < 0){
+        kprintf("process_exit: Error with cache flush");
+    }
+
+    //Remove process from proctab
+    proctab[proc->tid] = NULL;
+
     //Free the process struct and exit the current thread
     kfree(proc);
     thread_exit();
     
-    return; 
 }
 
 // INTERNAL FUNCTION DEFINITIONS

@@ -157,7 +157,7 @@ extern struct process * thread_process(int tid);
 extern struct process * running_thread_process(void);
 
 //Sets associated process of a thread with id: tid to proc
-void thread_set_process(int tid, struct process * proc);
+extern void thread_set_process(int tid, struct process * proc);
 
 
 #endif // _THREAD_H_
