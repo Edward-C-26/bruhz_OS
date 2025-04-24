@@ -182,7 +182,40 @@ int process_fork(const struct trap_frame * tfr) {
     return 0; 
 }
 
+// Inputs:
+//      None
+//
+// Outputs:
+//      None
+//
+// Description:
+//      Cleans up a finished process by reclaiming the resources of the process
+//      Checks that the process is not main and then frees IO objects from the 
+//      io table, and calls thread_exit on the thread associated with 
+//      the process
+//
+// Side Effects:
+//      Closes any io objects in the table of the process, frees process struct
+//      Calls thread_exit()
+//
 void process_exit(void) {
+    //Check if the current process is the main process and panic if so
+    struct process *proc = current_process();
+    if(proc->tid == 0){
+        panic("process_exit: Exiting from main process");
+    }
+
+    //Close all non-NULL io objects in the table of the process
+    for(int i = 0; i < PROCESS_IOMAX; i++){
+        if(proc->iotab[i] != NULL){
+            ioclose(proc->iotab[i]);
+        }
+    }
+
+    //Free the process struct and exit the current thread
+    kfree(proc);
+    thread_exit();
+    
     return; 
 }
 
