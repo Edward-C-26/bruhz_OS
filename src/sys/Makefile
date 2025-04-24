@@ -30,6 +30,9 @@ OBJS = \
 	trap.o \
 	ktfs.o \
 	thrasm.o \
+	memory.o \
+	process.o\
+	syscall.o \
 	dev/viorng.o \
 	dev/virtio.o \
 	dev/vioblk.o \
@@ -80,6 +83,9 @@ KTFS_TEST_OBJS = \
 	trap.o \
 	ktfs.o \
 	thrasm.o \
+	memory.o \
+	process.o\
+	syscall.o \
 	dev/viorng.o \
 	dev/virtio.o \
 	dev/rtc.o \
@@ -146,7 +152,7 @@ clean:
 	rm -rf *.o dev/*.o test/*.o demo/*.o *.elf
 
 
-kernel_test.elf: $(KTFS_TEST_OBJS) main_ktfs_test.o blob.o memory.o
+kernel_test.elf: $(KTFS_TEST_OBJS) main_ktfs_test.o blob.o
 	$(LD) $(LDFLAGS) -T kernel.ld -o $@ $^
 
 run_test: kernel_test.elf
