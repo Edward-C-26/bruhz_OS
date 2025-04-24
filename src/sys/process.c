@@ -172,7 +172,7 @@ int process_exec(struct io * exeio, int argc, char ** argv) {
     sstatus |= RISCV_SSTATUS_SPIE;
     tf.sstatus = (long)sstatus;
 
-    trap_frame_jump(&tf);
+    trap_frame_jump(&tf, kernel_sp);
 
     panic("process_exec: tramp_fram_jump returned unexpected");
     return -EIO; 
