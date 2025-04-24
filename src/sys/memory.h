@@ -14,6 +14,9 @@
 #define PAGE_ORDER 12
 #define PAGE_SIZE (1UL << PAGE_ORDER)
 
+#define USER_START 0x0C0000000
+#define USER_END 0x100000000
+
 // The ROUND_UP and ROUND_DOWN macros round argument _n_ to a multiple of _k_.
 
 #define ROUND_UP(n,k) (((n)+(k)-1)/(k)*(k))
@@ -61,7 +64,7 @@ extern void * map_page(uintptr_t vma, void * pp, int rwxug_flags);
 extern void * map_range (
     uintptr_t vma, size_t size, void * pp, int rwxug_flags);
 
-    extern void * alloc_and_map_range (
+extern void * alloc_and_map_range (
     uintptr_t vma, size_t size, int rwxug_flags);
 
 extern void set_range_flags(const void * vp, size_t size, int rwxug_flags);

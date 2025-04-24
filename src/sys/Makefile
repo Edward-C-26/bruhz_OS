@@ -146,7 +146,7 @@ clean:
 	rm -rf *.o dev/*.o test/*.o demo/*.o *.elf
 
 
-kernel_test.elf: $(KTFS_TEST_OBJS) main_ktfs_test.o blob.o
+kernel_test.elf: $(KTFS_TEST_OBJS) main_ktfs_test.o blob.o memory.o
 	$(LD) $(LDFLAGS) -T kernel.ld -o $@ $^
 
 run_test: kernel_test.elf
