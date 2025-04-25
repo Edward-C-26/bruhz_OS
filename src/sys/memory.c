@@ -258,9 +258,16 @@ void memory_init(void) {
     
     // TODO: Initialize the free chunk list here
     //One page chunk is allocated with pages from the end of the heap to the end of RAM
-    free_chunk_list = kmalloc(sizeof(struct page_chunk));
-    free_chunk_list->next = NULL;
-    free_chunk_list->pagecnt = (RAM_END - heap_end);
+
+    void *first_free_page_addr = (void*)ROUND_UP((uintptr_t)heap_end, PAGE_SIZE); // page align
+    if(first_free_page_addr < RAM_END) {
+        free_chunk_list = (struct page_chunk *) first_free_page_addr;
+        free_chunk_list->next = NULL;
+        free_chunk_list->pagecnt = ((uintptr_t)RAM_END - (uintptr_t)first_free_page_addr)/ PAGE_SIZE; // store num pages not bytes
+        if(free_chunk_list->pagecnt == 0) free_chunk_list = NULL; // edge checking for rounding function taking mem
+    } else {
+        free_chunk_list = NULL;
+    }
     
     // Allow supervisor to access user memory. We could be more precise by only
     // enabling supervisor access to user memory when we are explicitly trying
@@ -463,12 +470,12 @@ void * alloc_phys_pages(unsigned int cnt) {
     struct page_chunk **best_ptr = NULL;
 
     while (curr != NULL) {
-        if (curr->pagecnt >= cnt && ((best != NULL) || best->pagecnt > curr->pagecnt)) {
+        if (curr->pagecnt >= cnt && ((best == NULL) || best->pagecnt > curr->pagecnt)) {
             best = curr;
             best_ptr = prev_ptr;
         }
+        prev_ptr = &curr->next; // assign after checking current node
         curr = curr->next;
-        prev_ptr = &curr->next;
     }
 
     if (best == NULL) {
@@ -525,7 +532,7 @@ void free_phys_pages(void * pp, unsigned int cnt) {
 unsigned long free_phys_page_count(void) {
     unsigned long num_free_pages = 0;
     struct page_chunk *curr = free_chunk_list;
-    while (curr == NULL) {
+    while (curr != NULL) { // while curr still exists
         num_free_pages += curr->pagecnt;
         curr = curr->next;
     }
@@ -546,7 +553,7 @@ int handle_umode_page_fault(struct trap_frame * tfr, uintptr_t vma) {
 
     //VMA is valid, use allocate and map it to carry out lazy allocation
     void * phys_page = alloc_phys_page();
-    map_page(vma, phys_page, 0);
+    map_page(vma, phys_page, PTE_U | PTE_R | PTE_W); // map with read write
 
     return 1; // trap handled
 }
