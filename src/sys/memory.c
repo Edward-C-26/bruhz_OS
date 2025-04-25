@@ -323,54 +323,66 @@ mtag_t discard_active_mspace(void) {
 //Walks to the index of the provided virtual address and returns if
 //Int create makes function create new levels to page table if they don't exist
 //If int=0, no new levels will be created and the function will return if it is invalid
-struct pte * help_ptab_walk(uintptr_t vma, int create){
-    //Use the active memory space to find the root page table for this mspace
-    mtag_t curr_mspace = active_mspace();
-    struct pte * ptab_root = mtag_to_ptab(curr_mspace);
-    //If there is no root table, create one if create bit set, return otherwise
-    if(ptab_root == NULL){
-        if(!create){
-            return NULL;
-        }
-        void * new_root_page = alloc_phys_page();
-        ptab_to_mtag((struct pte *)new_root_page, 0);
-        ptab_root = (struct pte *)new_root_page;
-    }
-
-    //Use VPN2 of vma to find lvl 1 page subtable ptr
-    struct pte * ptab_sub1 = (struct pte*)&ptab_root[sizeof(struct pte) * VPN2(vma)];
-    //If there is no sub1 table and sub1 table pointer is valid create one or esit if create = 0
-    if(ptab_sub1 == NULL){
+static struct pte* help_ptab_walk(uintptr_t vma, int create) {
+    struct pte *root_table = active_space_ptab();
+    if(root_table == NULL) {
+        kprintf("PTW Error: Active page root table is NULL.\n");
         return NULL;
     }
-    if(ptab_sub1->ppn == 0){
-        if(!create){
+
+    // walk root table
+    uint32_t ind2 = VPN2(vma);
+    struct pte *pte2 = &root_table[ind2];
+
+    struct pte *lvl1_table;
+    if(!PTE_VALID(*pte2)) {
+        if(!create) return NULL; // no valid L1 table
+
+        lvl1_table = alloc_phys_page();
+        if(!lvl1_table) {
+            kprintf("PTW Error: Failed to allocate page for L1 table.\n");
             return NULL;
         }
-        void * new_sub1_page = alloc_phys_page();
-        *ptab_sub1 = ptab_pte(new_sub1_page, 0);
+
+        memset(lvl1_table, 0, PAGE_SIZE);
+
+        *pte2 = ptab_pte(lvl1_table, 0);
+    } else if(PTE_LEAF(*pte2)) {
+        // GIGAPAGE
+        lvl1_table = pageptr(pte2->ppn);
     }
 
-    //Use VPN1 of vma to find lvl 0 page subtable ptr 
-    char * sub1_page = pageptr(ptab_sub1->ppn);
-    struct pte * ptab_sub0 = (struct pte*)&sub1_page[sizeof(struct pte) * VPN1(vma)];
-    //If there is no sub0 table and sub0 table pointer is valid create one or exit if create = 0
-    if(ptab_sub0 == NULL){
+    // level 1 walk
+    uint32_t ind1 = VPN1(vma);
+    struct pte *pte1 = &lvl1_table[ind1];
+    struct pte *lvl0_table;
+    if(!PTE_VALID(*pte1)) {
+        if(!create) return NULL; // no valid L0 table
+
+        lvl0_table = alloc_phys_page();
+        if(!lvl0_table) {
+            kprintf("PTW Error: Failed to allocate page for L0 table.\n");
+            return NULL;
+        }
+        memset(lvl0_table, 0, PAGE_SIZE);
+        *pte1 = ptab_pte(lvl0_table, 0);
+    } else if(PTE_LEAF(*pte1)) {
+        kprintf("PTW Info: Megapage mapping at L1.");
+        retunr NULL;
+    } else {
+        lvl0_table = pageptr(pte1->ppn);
+    }
+
+    // level 0
+    uint32_t ind0 = VPN0(vma);
+    struct pte *pte0 = &lvl0_table[ind0];
+
+    if(PTE_VALID(*pte0) && !PTE_LEAF(*pte0)) {
+        kprintf("PTW Error: Found valid but non leaf PTE at L0 for VMA 0x%lx\n", vma);
         return NULL;
     }
-    if(ptab_sub0->ppn == 0){
-        if(!create){
-            return NULL;
-        }
-        void * new_sub0_page = alloc_phys_page();
-        *ptab_sub0 = ptab_pte(new_sub0_page, 0);
-    }
 
-    //Use VPN0 of vma to find ptr to pte to return
-    char * sub0_page = pageptr(ptab_sub0->ppn);
-    struct pte * ptab_vaddr = (struct pte*)&sub0_page[sizeof(struct pte) * VPN0(vma)];
-
-    return ptab_vaddr;
+    return pte0;
 }
 
 // The map_page() function maps a single page into the active address space at
