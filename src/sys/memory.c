@@ -470,16 +470,9 @@ void * alloc_phys_pages(unsigned int cnt) {
     struct page_chunk **best_ptr = NULL;
 
     while (curr != NULL) {
-        if (curr->pagecnt >= cnt){
-            if(best == NULL){
-                best = curr;
-                best_ptr = prev_ptr;
-            }
-            else if(best->pagecnt > curr->pagecnt) {
-                best = curr;
-                best_ptr = prev_ptr;
-            }
-            
+        if (curr->pagecnt >= cnt && ((best == NULL) || best->pagecnt > curr->pagecnt)) {
+            best = curr;
+            best_ptr = prev_ptr;
         }
         prev_ptr = &curr->next; // assign after checking current node
         curr = curr->next;
@@ -539,7 +532,7 @@ void free_phys_pages(void * pp, unsigned int cnt) {
 unsigned long free_phys_page_count(void) {
     unsigned long num_free_pages = 0;
     struct page_chunk *curr = free_chunk_list;
-    while (curr != NULL) { // while curr still exists
+    while (curr == NULL) { // while curr still exists
         num_free_pages += curr->pagecnt;
         curr = curr->next;
     }
