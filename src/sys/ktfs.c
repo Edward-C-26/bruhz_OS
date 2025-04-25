@@ -583,6 +583,10 @@ static int ktfs_get_data_block_num(struct ktfs_inode *inode, uint32_t file_block
         if(rel_block_num != 0) *disk_block_num_out = first_data_block + rel_block_num;
         // hole found
         else *disk_block_num_out = 0;
+        //Special case for data block 0 in root directory inode
+        if(rel_block_num == 0 && file_block_idx == 0 && (inode->size >= 12)){
+            *disk_block_num_out = first_data_block + rel_block_num;
+        }
         // kprintf("DEBUG: Direct lookup: file_idx=%u -> disk_blk=%u\n", file_block_idx, *disk_block_num_out); // Debug print
         return 0; // success
     }

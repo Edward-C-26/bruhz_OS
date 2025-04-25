@@ -463,9 +463,16 @@ void * alloc_phys_pages(unsigned int cnt) {
     struct page_chunk **best_ptr = NULL;
 
     while (curr != NULL) {
-        if (curr->pagecnt >= cnt && ((best != NULL) || best->pagecnt > curr->pagecnt)) {
-            best = curr;
-            best_ptr = prev_ptr;
+        if (curr->pagecnt >= cnt){
+            if(best == NULL){
+                best = curr;
+                best_ptr = prev_ptr;
+            }
+            else if(best->pagecnt > curr->pagecnt) {
+                best = curr;
+                best_ptr = prev_ptr;
+            }
+            
         }
         curr = curr->next;
         prev_ptr = &curr->next;
