@@ -206,14 +206,30 @@ int syswait(int tid) {
     return rid;
 }
 
+//Returns error if msg is not NULL-terminated, returnes 0 if it is
+int help_valid_str(const char * msg){
+    int valid = 0;
+    for (int i = 0; i < 512; i++){
+        if(msg[i] == '\0'){
+            valid = 1;
+            break;
+        }
+    }
+    if (valid == 0){
+        return -EINVAL;
+    }
+    return 0;
+}
 
 
 int sysprint(const char * msg) {
-    char buffer[512];
-    if (copyinstr((void*) msg, buffer, sizeof(buffer), 0) < 0) {
+    //Loop through msg to check if msg is null-terminated, return an error if not
+    int res = help_valid_str(msg);
+    if(res < 0){
+        kprintf("sysprint: Error name is not NULL-terminated");
         return -EINVAL;
     }
-    kprintf("%s", buffer);
+    kprintf("Thread <%s:%d> %s", thread_name(running_thread()), running_thread(), msg);
     return 0;
 }
 
@@ -243,51 +259,86 @@ int sysusleep(unsigned long us) {
 
 int sysdevopen(int fd, const char * name, int instno) {
     struct process *proc = current_process();
+
+    //If fd == -1, allocate valid and unused file descriptor
+    if(fd == -1){
+        //Loop through io table and find the first free spot
+        for(int i = 0; i < PROCESS_IOMAX; i++){
+            if(!proc->iotab[fd]){
+                fd = i;
+                break;
+            }
+        }
+        //If no free spot was found, return an error
+        if(fd == -1){
+            kprintf("sysdevopen: Error io table full");
+            return -EMFILE;
+        } 
+    }
+    //Ensure fd index is within the table and available
     if (fd < 0 || fd >= PROCESS_IOMAX || proc->iotab[fd]) {
         return -EBADFD;
     }
 
-    char names[512];
-    if (copyinstr((void*) name, names, sizeof(names), 0) < 0) {
-        return -EMFILE;
+    //Ensure name is a NULL terminated string
+    int res = help_valid_str(name);
+    if(res < 0){
+        kprintf("sysdevopen: Error name is not NULL-terminated");
+        return -EINVAL;
     }
 
+    //Open an io device and add it to the io table
     struct io *io;
-    int toReturn = open_device(names, instno, &io);
-    if (toReturn < 0) return toReturn;
-
-    struct io *fsio;
-    toReturn = fsopen(names, &fsio);
+    int toReturn = open_device(name, instno, &io);
     if (toReturn < 0) {
-        if (io->intf && io->intf->close) {
-            io->intf->close(io);
-        }
+        kprintf("sysdevopen: Unsuccesful device open");
         return toReturn;
     }
 
-    proc->fd_table[fd] = (struct file*)fsio;
+    proc->iotab[fd] = (struct io*)io;
     return 0;
 }
 
 
 int sysfsopen(int fd, const char * name) {
     struct process *proc = current_process();
+
+    //If fd == -1, allocate valid and unused file descriptor
+    if(fd == -1){
+        //Loop through io table and find the first free spot
+        for(int i = 0; i < PROCESS_IOMAX; i++){
+            if(!proc->iotab[fd]){
+                fd = i;
+                break;
+            }
+        }
+        //If no free spot was found, return an error
+        if(fd == -1){
+            kprintf("sysfsopen: Error io table full");
+            return -EMFILE;
+        } 
+    }
+    //Ensure fd index is within the table and available
     if (fd < 0 || fd >= PROCESS_IOMAX || proc->iotab[fd]) {
         return -EBADFD;
     }
 
-    char names[512];
-    if (copyinstr((void*) name, names, sizeof(names), 0) < 0) {
-        return -EMFILE;
+    //Ensure name is a NULL terminated string
+    int res = help_valid_str(name);
+    if(res < 0){
+        kprintf("sysfsopen: Error name is not NULL-terminated");
+        return -EINVAL;
     }
 
+    //Open an io file and add it to the io table
     struct io *fsio;
-    int toReturn = fsopen(names, &fsio);
+    int toReturn = fsopen(name, &fsio);
     if (toReturn < 0) {
+        kprintf("sysfsopen: Unsuccesful file open");
         return toReturn;
     }
 
-    proc->fd_table[fd] = (struct file*)fsio;
+    proc->iotab[fd] = (struct io*)fsio;
     return 0;
 }
 
@@ -296,55 +347,71 @@ int sysfsopen(int fd, const char * name) {
 
 int sysclose(int fd) {
     struct process *proc = current_process();
-    if (fd < 0 || fd >= PROCESS_IOMAX || proc->iotab[fd]) {
+    //Ensure fd is valid and contains an io endpoint
+    if (fd < 0 || fd >= PROCESS_IOMAX || proc->iotab[fd] == NULL) {
+        kprintf("sysclose: Error invalid fd");
         return -EBADFD;
     }
 
+    //Close an io device and remove it from the io table
     struct io *io = proc->iotab[fd];
-    int toReturn = 0;
-    if (io->intf && io->intf->close) {
-        ret = io->intf->close(io);
-    }
+    ioclose(io);
+    proc->iotab[fd] = NULL;
 
-    proc->fd_table[fd] = NULL;
-    return toReturn;
+    return 0;
 }
 
 
 
 long sysread(int fd, void * buf, size_t bufsz) {
     struct process *proc = current_process();
-    if (fd < 0 || fd >= PROCESS_IOMAX || proc->iotab[fd]) {
+    //Ensure fd and buf are valid
+    if (fd < 0 || fd >= PROCESS_IOMAX || proc->iotab[fd] == NULL) {
+        kprintf("sysread: Error bad fd");
         return -EBADFD;
     }
-    if (!buf || bufsz == 0) {
+    if (!buf) {
+        kprintf("sysread: Error Null buffer");
         return -EINVAL;
     }
+    if(bufsz == 0){
+        return 0;
+    }
 
-    struct io *io = proc->fd_table[fd];
+    struct io *io = proc->iotab[fd];
     long toReturn = 0;
 
+    //Removed since no access to heap0
+    /*
+    //Buffer ensures that only bufsz char will be transfered
     char * buffer = kmalloc(bufsz);
-    if (!buffer) {
+    if(!buffer){
+        kprintf("sysread: Error read buffer allocation fail");
         return -EINVAL;
     }
+    */
 
-    if (io->intf && io->intf->readat) {
-        toReturn = io->intf->readat(io, io->offset, buffer, bufsz);
-        if (ret > 0) io->offset += toReturn;
-    } else if (io->intf && io->intf->read) {
-        toReturn = io->intf->read(io, buffer, bufsz);
-    } else {
-        kfree(buffer);
-        return -ENOSUP;
+    //Try ioread and readat to the buffer
+    toReturn = ioread(io, buf, bufsz);
+    if(toReturn < 0){
+        toReturn = ioreadat(io, 0, buf, bufsz);
     }
-
-    if (toReturn > 0) {
-        if (memcpy(buffer, buf, toReturn) == NULL) {
+    if(toReturn < 0){
+        kprintf("sysread: Error io read and readat unsuccesful");
+        //kfree(buffer);
+        return -EINVAL;
+    }
+    //Removed since no access to heap0
+    /*
+    //Copy data from our buffer to the provided buffer
+    if(toReturn > 0){
+        if(memcpy(buffer, buf, toReturn) == NULL){
+            kprintf("sysread: Error memcpy unsuccesful");
             return -EINVAL;
         }
-    } 
+    }
     kfree(buffer);
+    */
     return toReturn;
 }
 
@@ -352,37 +419,51 @@ long sysread(int fd, void * buf, size_t bufsz) {
 
 long syswrite(int fd, const void * buf, size_t len) {
     struct process *proc = current_process();
-    if (fd < 0 || fd >= PROCESS_IOMAX || proc->iotab[fd]) {
+    //Ensure fd and buf are valid
+    if (fd < 0 || fd >= PROCESS_IOMAX || proc->iotab[fd] == NULL) {
+        kprintf("syswrite: Error bad fd");
         return -EBADFD;
     }
-    if (!buf || bufsz == 0) {
+    if (!buf) {
+        kprintf("syswrite: Error Null buffer");
         return -EINVAL;
     }
+    if(len == 0){
+        return 0;
+    }
 
-    struct io *io = proc->fd_table[fd];
+    struct io *io = proc->iotab[fd];
     long toReturn = 0;
 
-    char * buffer = kmalloc(bufsz);
-    if (!buffer) {
+    //Removed since no access to heap0
+    /*
+    //Buffer ensures that only len char will be transfered
+    char * buffer = kmalloc(len);
+    if(!buffer){
+        kprintf("syswrite: Error write buffer allocation fail");
         return -EINVAL;
     }
+    
 
-    if (memcpy(buffer, buf, toReturn) == NULL) {
-        kfree(buffer);
+    //Copy data from the provided buffer to our buffer
+    if(memcpy(buf, buffer, len) < len){
+        kprintf("syswrite: Error memcpy unsuccesful");
         return -EINVAL;
     }
+    */
 
-    if (io->intf && io->intf->writeat) {
-        toReturn = io->intf->writeat(io, io->offset, buffer, bufsz);
-        if (ret > 0) io->offset += toReturn;
-    } else if (io->intf && io->intf->write) {
-        toReturn = io->intf->write(io, buffer, bufsz);
-    } else {
-        kfree(buffer);
-        return -ENOSUP;
+    //Try iowrite and writeat to the buffer
+    toReturn = iowrite(io, buf, len);
+    if(toReturn <= 0){
+        toReturn = iowriteat(io, 0, buf, len);
     }
-
-    kfree(buffer);
+    if(toReturn <= 0){
+        kprintf("syswrite: Error io write and writeat unsuccesful");
+        //kfree(buffer);
+        return -EINVAL;
+    }
+    
+    //kfree(buffer);
     return toReturn;
 }
 
@@ -472,7 +553,7 @@ int syspipe(int * wfdptr, int * rfdptr) {
 //      calls ktfs_create()
 //
 int sysfscreate(const char* name) {
-    int res = ktfs_create(name);
+    int res = fscreate(name);
     if (res < 0){
         kprintf("sysfscreate: Error");
     }
@@ -495,7 +576,7 @@ int sysfscreate(const char* name) {
 //      calls ktfs_delete()
 //
 int sysfsdelete(const char* name) {
-    int res = ktfs_delete(name);
+    int res = fsdelete(name);
     if (res < 0){
         kprintf("sysfsdelete: Error");
     }
