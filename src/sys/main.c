@@ -29,9 +29,10 @@ void main(void) {
     intrmgr_init();
 
     memory_init();
-    procmgr_init();
 
     thrmgr_init();
+    procmgr_init();
+
     //heap_init(_kimg_end, UMEM_START); 
     uart_attach((void*)UART0_MMIO_BASE, UART0_INTR_SRCNO+0);
     uart_attach((void*)UART1_MMIO_BASE, UART0_INTR_SRCNO+1);
@@ -63,7 +64,7 @@ void main(void) {
     // }
 
     
-    result = fsopen("trek", &trekio);
+    result = fsopen("stest.elf", &trekio);
     if (result < 0 || trekio == NULL) {
         kprintf("Error: %d\n", result);
         panic("Failed to open trek\n");
