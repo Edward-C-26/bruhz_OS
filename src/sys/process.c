@@ -22,7 +22,6 @@
 #include "io.h"
 #include "string.h"
 #include "thread.h"
-#include "thread.c"
 #include "riscv.h"
 #include "trap.h"
 #include "memory.h"
@@ -111,9 +110,9 @@ int process_exec(struct io * exeio, int argc, char ** argv) {
     void* kernel_sp = NULL;
 
     // get thread struct
-    thr = thrtab[proc->tid];
+    thr = helper_get_tp();
     if(!thr) panic("process_exec: Cannot find thread");
-    kernel_sp = thr->stack_anchor;
+    kernel_sp = helper_kern_anchor();
     if(!kernel_sp) panic("proces_exec: Thread has NULL stack pointer");
 
     // prepare mem space
@@ -171,6 +170,9 @@ int process_exec(struct io * exeio, int argc, char ** argv) {
     sstatus &= ~RISCV_SSTATUS_SPP;
     sstatus |= RISCV_SSTATUS_SPIE;
     tf.sstatus = (long)sstatus;
+
+    //Trap.S says that a1 should be sp - sizeof(trap frame)
+    kernel_sp -= sizeof(struct trap_frame);
 
     trap_frame_jump(&tf, kernel_sp);
 

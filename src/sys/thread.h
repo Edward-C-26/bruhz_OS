@@ -159,5 +159,11 @@ extern struct process * running_thread_process(void);
 //Sets associated process of a thread with id: tid to proc
 extern void thread_set_process(int tid, struct process * proc);
 
+//Helper function to get kernel stack anshor pointer from thread struct
+//Including thread.c in process.c makes errors, so I use this
+extern void * helper_kern_anchor();
+
+extern struct thread * helper_get_tp();
+
 
 #endif // _THREAD_H_

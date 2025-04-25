@@ -794,4 +794,11 @@ void thread_set_process(int tid, struct process * proc){
     return;
 }
 
+void * helper_kern_anchor(){
+    return TP->stack_anchor;
+}
+
+struct thread * helper_get_tp(){
+    return TP;
+}
 
