@@ -306,6 +306,7 @@ void reset_active_mspace(void) {
     unsigned long vp = USER_START;
     unsigned long size = USER_END - vp;
     unmap_and_free_range((void *)vp, (size_t)size); // unmap and free non-global pages with existing function
+    sfence_vma();
     return; 
 }
 
@@ -326,20 +327,23 @@ struct pte * help_ptab_walk(uintptr_t vma, int create){
     //Use the active memory space to find the root page table for this mspace
     mtag_t curr_mspace = active_mspace();
     struct pte * ptab_root = mtag_to_ptab(curr_mspace);
-    //If there is no root table, create one
+    //If there is no root table, create one if create bit set, return otherwise
     if(ptab_root == NULL){
         if(!create){
             return NULL;
         }
         void * new_root_page = alloc_phys_page();
-        *ptab_root = ptab_pte(new_root_page, 0);
+        ptab_to_mtag((struct pte *)new_root_page, 0);
+        ptab_root = (struct pte *)new_root_page;
     }
 
     //Use VPN2 of vma to find lvl 1 page subtable ptr
-    char * root_page = pageptr(ptab_root->ppn);
-    struct pte * ptab_sub1 = (struct pte*)&root_page[sizeof(struct pte) * VPN2(vma)];
-    //If there is no sub1 table, create one
+    struct pte * ptab_sub1 = (struct pte*)&ptab_root[sizeof(struct pte) * VPN2(vma)];
+    //If there is no sub1 table and sub1 table pointer is valid create one or esit if create = 0
     if(ptab_sub1 == NULL){
+        return NULL;
+    }
+    if(ptab_sub1->ppn == 0){
         if(!create){
             return NULL;
         }
@@ -350,8 +354,11 @@ struct pte * help_ptab_walk(uintptr_t vma, int create){
     //Use VPN1 of vma to find lvl 0 page subtable ptr 
     char * sub1_page = pageptr(ptab_sub1->ppn);
     struct pte * ptab_sub0 = (struct pte*)&sub1_page[sizeof(struct pte) * VPN1(vma)];
-    //If there is no sub0 table, create one
+    //If there is no sub0 table and sub0 table pointer is valid create one or exit if create = 0
     if(ptab_sub0 == NULL){
+        return NULL;
+    }
+    if(ptab_sub0->ppn == 0){
         if(!create){
             return NULL;
         }
