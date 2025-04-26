@@ -574,13 +574,13 @@ unsigned long free_phys_page_count(void) {
 
 int handle_umode_page_fault(struct trap_frame * tfr, uintptr_t vma) {
     //If the vma is outside of the user range or already allocated, return 0
-    if(vma >= USER_END || vma < USER_START){
-        kprintf("handle_umode_page_fault(): Error, user trying to claim page outside of user memory");
+    if(vma > USER_END || vma < USER_START){
+        kprintf("handle_umode_page_fault(): Error, user trying to claim page: %x outside of user memory", vma);
         return 0;
     }
     struct pte * pte_add = help_ptab_walk(vma, 1);
     if(PTE_VALID(*pte_add)){
-        kprintf("handle_umode_page_fault(): Error, user trying to claim memory already claimed");
+        kprintf("handle_umode_page_fault(): Error, user trying to claim page: %x already claimed", vma);
         return 0;
     }
 
