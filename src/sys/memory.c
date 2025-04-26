@@ -319,6 +319,9 @@ mtag_t discard_active_mspace(void) {
     return prev;
 }
 
+void look(){
+
+}
 //Helper function that walks through the page table for the current address space
 //Walks to the index of the provided virtual address and returns if
 //Int create makes function create new levels to page table if they don't exist
@@ -337,6 +340,7 @@ static struct pte* help_ptab_walk(uintptr_t vma, int create) {
     struct pte *lvl1_table;
     if(!PTE_VALID(*pte2)) {
         if(!create) return NULL; // no valid L1 table
+        look();
 
         lvl1_table = alloc_phys_page();
         if(!lvl1_table) {
@@ -349,6 +353,8 @@ static struct pte* help_ptab_walk(uintptr_t vma, int create) {
         *pte2 = ptab_pte(lvl1_table, 0);
     } else if(PTE_LEAF(*pte2)) {
         // GIGAPAGE
+        lvl1_table = pageptr(pte2->ppn);
+    } else {
         lvl1_table = pageptr(pte2->ppn);
     }
 
@@ -368,7 +374,7 @@ static struct pte* help_ptab_walk(uintptr_t vma, int create) {
         *pte1 = ptab_pte(lvl0_table, 0);
     } else if(PTE_LEAF(*pte1)) {
         kprintf("PTW Info: Megapage mapping at L1.");
-        retunr NULL;
+        return NULL;
     } else {
         lvl0_table = pageptr(pte1->ppn);
     }
@@ -412,11 +418,16 @@ void * map_range(uintptr_t vma, size_t size, void * pp, int rwxug_flags) {
     size_t size_pagediv = ROUND_UP(size, PAGE_SIZE);
 
     //For each page in map_range, call map_page with necessary offsets
+    void * result;
     for(size_t offset = 0; offset < size_pagediv; offset += PAGE_SIZE){
-        map_page(vma+offset, pp+offset, rwxug_flags);
+        result = map_page(vma+offset, pp+offset, rwxug_flags);
+        if(result != vma+offset){
+            kprintf("map_range: Error, unable to map vaddr: %x to paddr: %x\n", vma+offset, pp+offset);
+            return NULL;
+        }
     }
 
-    return (void *) vma; 
+    return (void *) pp; 
 }
 
 void * alloc_and_map_range(uintptr_t vma, size_t size, int rwxug_flags) {
@@ -425,9 +436,12 @@ void * alloc_and_map_range(uintptr_t vma, size_t size, int rwxug_flags) {
     void * pp_chunk = alloc_phys_pages(cnt);
 
     //Call map range on the chunk of allocated physical memory
-    map_range(vma, size, pp_chunk, rwxug_flags);
+    void * phys_pp = map_range(vma, size, pp_chunk, rwxug_flags);
+    if(phys_pp == NULL){
+        kprintf("alloc_and_map_range: Error, unable to map vaddr: %x\n", vma);
+    }
 
-    return (void *) vma; 
+    return (void *) phys_pp; 
 }
 
 void set_range_flags(const void * vp, size_t size, int rwxug_flags) {
