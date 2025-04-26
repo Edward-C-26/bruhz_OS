@@ -107,7 +107,7 @@ int process_exec(struct io * exeio, int argc, char ** argv) {
     void *user_stack_phys_page = NULL;
     int stack_size = 0;
     struct trap_frame tf;
-    void* kernel_sp = NULL;
+    unsigned long* kernel_sp = NULL;
 
     // get thread struct
     thr = helper_get_tp();
@@ -165,6 +165,10 @@ int process_exec(struct io * exeio, int argc, char ** argv) {
 
     tf.sepc = (void*) entry_point;
 
+    tf.tp = kernel_sp[0];
+    tf.gp = kernel_sp[1];
+
+
     // set status register for return to user mode
     unsigned long sstatus = (unsigned long)csrr_sstatus();
     sstatus &= ~RISCV_SSTATUS_SPP;
@@ -201,11 +205,7 @@ int process_fork(const struct trap_frame * tfr) {
 //      Calls thread_exit()
 //
 void process_exit(void) {
-    //Check if the current process is the main process and panic if so
     struct process *proc = current_process();
-    if(proc->tid == 0){
-        panic("process_exit: Exiting from main process");
-    }
 
     //Close all non-NULL io objects in the table of the process
     for(int i = 0; i < PROCESS_IOMAX; i++){
@@ -222,6 +222,11 @@ void process_exit(void) {
 
     //Remove process from proctab
     proctab[proc->tid] = NULL;
+
+    //Check if the current process is the main process and panic if so
+    if(proc->tid == 0){
+        panic("process_exit: Exiting from main process");
+    }
 
     //Free the process struct and exit the current thread
     kfree(proc);
