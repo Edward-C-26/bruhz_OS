@@ -624,7 +624,7 @@ unsigned long free_phys_page_count(void) {
  */
 int handle_umode_page_fault(struct trap_frame * tfr, uintptr_t vma) {
     //If the vma is outside of the user range or already allocated, return 0
-    if(vma > USER_END || vma < USER_START){
+    if(vma >= USER_END || vma < USER_START){
         kprintf("handle_umode_page_fault(): Error, user trying to claim page: %x outside of user memory", vma);
         return 0;
     }

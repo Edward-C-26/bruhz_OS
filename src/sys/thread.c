@@ -543,11 +543,14 @@ void running_thread_suspend(void) {
         }
     }
 
+    pie = enable_interrupts();
+
     //Set next status to the running thread and switch to it
     set_thread_state(next, THREAD_SELF);
     
     struct thread * prev = _thread_swtch(next);
 
+    //restore_interrupts(pie);
 
     //If the previous thread was exited, free its stack
     if(prev->state == THREAD_EXITED){

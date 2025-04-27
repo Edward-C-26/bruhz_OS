@@ -120,6 +120,7 @@ smode_trap_entry_from_umode:
         sd      s9, S9(sp)
         sd      s10, S10(sp)
         sd      s11, S11(sp)
+        sd      fp, FP(sp)
         sd      ra, RA(sp)
         sd      tp, TP(sp)
         sd      gp, GP(sp)

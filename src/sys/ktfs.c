@@ -102,7 +102,7 @@ static const struct iointf ktfs_file_iointf = {
     .read = NULL,
     .write = NULL,
     .readat = ktfs_readat,
-    .writeat = NULL,
+    .writeat = ktfs_writeat,
     .cntl = ktfs_cntl,
 };
 
