@@ -158,6 +158,10 @@ static struct page_chunk * free_chunk_list;
 // EXPORTED FUNCTION DECLARATIONS
 // 
 
+/**
+ * @brief Initializes kernel memory pages (with proper permissions), sets up the heap memory manager, and adds remaining memory to the free chunk list.
+ * 
+ */
 void memory_init(void) {
     const void * const text_start = _kimg_text_start;
     const void * const text_end = _kimg_text_end;
@@ -297,6 +301,10 @@ mtag_t clone_active_mspace(void) {
     return TODO; 
 }
 
+/**
+ * @brief Unmaps and frees all non-global pages from the active memory space.
+ * 
+ */
 void reset_active_mspace(void) {
     // TODO
     // Unmaps and frees all non-global pages from the active memory space.
@@ -310,6 +318,11 @@ void reset_active_mspace(void) {
     return; 
 }
 
+/**
+ * @brief Switches memory spaces to main, unmaps and frees all non-global pages from the previously active memory space.
+ * 
+ * @return mtag_t: mtag of the previous memory space that was switched out
+ */
 mtag_t discard_active_mspace(void) {
     reset_active_mspace();
 
@@ -320,8 +333,8 @@ mtag_t discard_active_mspace(void) {
 }
 
 void look(){
-
 }
+
 //Helper function that walks through the page table for the current address space
 //Walks to the index of the provided virtual address and returns if
 //Int create makes function create new levels to page table if they don't exist
@@ -488,14 +501,30 @@ void unmap_and_free_range(void * vp, size_t size) {
     return; 
 }
 
+/**
+ * @brief Allocates a single new page using alloc_phys_pages().
+ * 
+ * @return void*: returns the newly allocated page
+ */
 void * alloc_phys_page(void) {
     return alloc_phys_pages(1);
 }
 
+/**
+ * @brief Free a page using free_phys_pages().
+ * 
+ * @param pp: takes in a physical pointer
+ */
 void free_phys_page(void * pp) {
     return free_phys_pages(pp, 1); 
 }
 
+/**
+ * @brief Allocates the passed number of physical pages from the free chunk list.
+ * 
+ * @param cnt: the amount of pages to allocate
+ * @return void*: returns the void pointer to the start of the newly allocated pages
+ */
 void * alloc_phys_pages(unsigned int cnt) {
     struct page_chunk **prev_ptr = &free_chunk_list;
     struct page_chunk *curr = free_chunk_list;
@@ -527,6 +556,12 @@ void * alloc_phys_pages(unsigned int cnt) {
     return (void *)best;
 }
 
+/**
+ * @brief Adds chunk consisting of passed count of pages at passed pointer back to free chunk list.
+ * 
+ * @param pp: the physical pointer to the start of the pages to be free
+ * @param cnt: the consecutive amount of pages to free
+ */
 void free_phys_pages(void * pp, unsigned int cnt) {
     struct page_chunk *chk = (struct page_chunk *) pp;
     chk->pagecnt = cnt;
@@ -562,6 +597,11 @@ void free_phys_pages(void * pp, unsigned int cnt) {
     }
 }
 
+/**
+ * @brief Counts the number of pages remaining in the free chunk list.
+ * 
+ * @return unsigned long: the amount of pages remaining in the free chunk list
+ */
 unsigned long free_phys_page_count(void) {
     unsigned long num_free_pages = 0;
     struct page_chunk *curr = free_chunk_list;
@@ -572,6 +612,16 @@ unsigned long free_phys_page_count(void) {
     return num_free_pages;
 }
 
+/**
+ * @brief 	Called by handle_umode_exception() in excp.c to handle U mode load 
+ *          and store page faults. It returns 1 to indicate the fault has been 
+ *          handled (the instruction should be restarted) and 0 to indicate 
+ *          that the page fault is fatal and the process should be terminated.
+ * 
+ * @param tfr: the trap frame that the program entered the function with
+ * @param vma: the firtual memory address
+ * @return int: returns 0 if the fault is fatal else 1 if not
+ */
 int handle_umode_page_fault(struct trap_frame * tfr, uintptr_t vma) {
     //If the vma is outside of the user range or already allocated, return 0
     if(vma > USER_END || vma < USER_START){
