@@ -256,7 +256,14 @@ int sysusleep(unsigned long us) {
 }
 
 
-
+/**
+ * @brief Opens unique device instance for current process.
+ * 
+ * @param fd: the file descriptor number
+ * @param name: string name of device
+ * @param instno: instance number of virtualized device
+ * @return int: fd number if successful, else return error that occured. -EMFILE, if there are no available fds, or -EBADFD, if the fd is not valid or unused
+ */
 int sysdevopen(int fd, const char * name, int instno) {
     struct process *proc = current_process();
 
@@ -299,7 +306,14 @@ int sysdevopen(int fd, const char * name, int instno) {
     return 0;
 }
 
-
+/**
+ * @brief Opens file in filesystem for current process. Will allocate a valid and unused file descriptor if fd = -1. 
+ *        Otherwise, it will use the file descriptor given, if it is valid and unused.
+ * 
+ * @param fd: file descriptor number
+ * @param name: string name of file
+ * @return int: fd number if successful, else return error that occured. -EMFILE, if there are no available fds, or -EBADFD, if the fd is not valid or unused.
+ */
 int sysfsopen(int fd, const char * name) {
     struct process *proc = current_process();
 
@@ -344,7 +358,12 @@ int sysfsopen(int fd, const char * name) {
 
 
 
-
+/**
+ * @brief Closes the file or device associated with the provided fd.
+ * 
+ * @param fd: file descriptor 
+ * @return int: 0 on success, -EBADFD on invalid file descriptor or if no file/device is associated with the provided fd
+ */
 int sysclose(int fd) {
     struct process *proc = current_process();
     //Ensure fd is valid and contains an io endpoint
@@ -362,7 +381,15 @@ int sysclose(int fd) {
 }
 
 
-
+/**
+ * @brief Reads from the file/device associated with fd into the given buffer (buf). This function must make sure that at most bufsz number of bytes is 
+ *        read into buf, among other validity checks.
+ * 
+ * @param fd: file descriptor
+ * @param buf: buffer to be read into
+ * @param bufsz: the size of the buffer
+ * @return long: the length of the data read
+ */
 long sysread(int fd, void * buf, size_t bufsz) {
     struct process *proc = current_process();
     //Ensure fd and buf are valid
@@ -416,7 +443,14 @@ long sysread(int fd, void * buf, size_t bufsz) {
 }
 
 
-
+/**
+ * @brief Writes to the file/device from the provided buffer (buf)
+ * 
+ * @param fd: file descriptor
+ * @param buf: buffer to write from
+ * @param len: the length of the buffer to write to
+ * @return long: the length of char that was transferred
+ */
 long syswrite(int fd, const void * buf, size_t len) {
     struct process *proc = current_process();
     //Ensure fd and buf are valid
