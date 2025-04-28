@@ -139,7 +139,7 @@ smode_trap_entry_from_umode:
 
         #save user sp on the stack
 
-        csrr    t6, sscratch
+        csrrw   t6, sscratch, zero
         sd      t6, SP(sp)
 
         #get kernel TP and GP from stack anchor

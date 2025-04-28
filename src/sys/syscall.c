@@ -208,6 +208,9 @@ int syswait(int tid) {
 
 //Returns error if msg is not NULL-terminated, returnes 0 if it is
 int help_valid_str(const char * msg){
+    if(msg == NULL){
+        return 0;
+    }
     int valid = 0;
     for (int i = 0; i < 512; i++){
         if(msg[i] == '\0'){

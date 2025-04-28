@@ -19,7 +19,7 @@ extern char _kimg_end[];
 
 void main(void) {
     struct io *blkio;
-    //struct io *termio;
+    struct io *termio;
     struct io *trekio;
     int result;
     int i;
@@ -27,10 +27,8 @@ void main(void) {
     console_init();
     devmgr_init();
     intrmgr_init();
-
-    memory_init();
-
     thrmgr_init();
+    memory_init();
     procmgr_init();
 
     //heap_init(_kimg_end, UMEM_START); 
@@ -57,25 +55,25 @@ void main(void) {
         panic("Failed to mount filesystem\n");
     }
 
-    // result = open_device("uart", 1, &termio);
-    // if (result < 0) {
-    //     kprintf("Error: %d\n", result);
-    //     panic("Failed to open UART\n");
-    // }
+     result = open_device("uart", 1, &current_process()->iotab[2]);
+     if (result < 0) {
+         kprintf("Error: %d\n", result);
+         panic("Failed to open UART\n");
+     }
+
+     char PrintingString[] = "\n Asynchronous Grade: Passing \n";
+     char *argv[2] = {0};
+     argv[0] = PrintingString;
+     argv[1] = NULL;
 
     
     result = fsopen("stest.elf", &trekio);
     if (result < 0 || trekio == NULL) {
         kprintf("Error: %d\n", result);
-        panic("Failed to open trek\n");
+        panic("Failed to open syswait_test\n");
     }
 
-    char *dummy_argv[] = {"trek", NULL};
-    int dummy_argc = 1;
 
-    result = process_exec(trekio, dummy_argc, dummy_argv);
-    // shouldn't return
-    kprintf("process_exec failed with error: %d\n", result);
-    ioclose(trekio);
-    panic("process_exec failed");
+    result = process_exec(trekio, 1, argv);
+    
 }

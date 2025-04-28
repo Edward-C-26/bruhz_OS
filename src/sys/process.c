@@ -165,8 +165,8 @@ int process_exec(struct io * exeio, int argc, char ** argv) {
 
     tf.sepc = (void*) entry_point;
 
-    tf.tp = (void*)kernel_sp[0];
-    tf.gp = (void*)kernel_sp[1];
+    tf.tp = kernel_sp[0];
+    tf.gp = kernel_sp[1];
 
 
     // set status register for return to user mode
@@ -184,9 +184,9 @@ int process_exec(struct io * exeio, int argc, char ** argv) {
     return -EIO; 
 }
 
-int process_fork(const struct trap_frame * tfr) {
-    return 0; 
-}
+//int process_fork(const struct trap_frame * tfr) {
+//    return 0; 
+//}
 
 // Inputs:
 //      None

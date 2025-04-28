@@ -215,6 +215,7 @@ int elf_load(struct io * elfio, mtag_t mtag, uintptr_t * eptr, uintptr_t * sptr)
             map_size += (phdr->p_vaddr - map_vaddr);    // adjustement if vaddr isn't page aligned
 
             void *mapped_addr = alloc_and_map_range(map_vaddr, map_size, map_flags);
+            //kprintf("Mapped VADDR: %lx, MAPPED PADDR: %lx, SIZE:%lx, FLAGS:%lx\n", map_vaddr, mapped_addr, map_size, map_flags);
             if(mapped_addr == NULL) {
                 kprintf("ELF Error: Failed to allocate memory for segment.\n");
                 result = -ENOMEM;

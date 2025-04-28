@@ -311,7 +311,7 @@ void reset_active_mspace(void) {
     // TODO
     // Unmaps and frees all non-global pages from the active memory space.
     // [0xC000’0000,0x1’0000’0000) are all user spaces
-    mtag_t active_memory_space = active_mspace();
+    //mtag_t active_memory_space = active_mspace();
     
     unsigned long vp = USER_START;
     unsigned long size = USER_END - vp;
@@ -361,7 +361,7 @@ static struct pte* help_ptab_walk(uintptr_t vma, int create) {
 
         memset(lvl1_table, 0, PAGE_SIZE);
 
-        *pte2 = ptab_pte(lvl1_table, PTE_U);
+        *pte2 = ptab_pte(lvl1_table, 0);
         sfence_vma();
     } else if(PTE_LEAF(*pte2)) {
         // GIGAPAGE
@@ -383,7 +383,7 @@ static struct pte* help_ptab_walk(uintptr_t vma, int create) {
             return NULL;
         }
         memset(lvl0_table, 0, PAGE_SIZE);
-        *pte1 = ptab_pte(lvl0_table, PTE_U);
+        *pte1 = ptab_pte(lvl0_table, 0);
         sfence_vma();
     } else if(PTE_LEAF(*pte1)) {
         kprintf("PTW Info: Megapage mapping at L1.");
@@ -423,10 +423,10 @@ void * map_page(uintptr_t vma, void * pp, int rwxug_flags) {
     struct pte * map_pte = help_ptab_walk(vma, 1);
 
     //If page mapped from kernel: G=1, if mapped from user: U=1
-    if(vma < RAM_END && vma >= 0){
+    if(vma < (uintptr_t)RAM_END && (uintptr_t)vma >= 0){
         rwxug_flags |= PTE_G;
     }
-    else if(vma >= UMEM_START_VMA && vma < UMEM_END_VMA){
+    else if(vma >= (uintptr_t)UMEM_START_VMA && vma < (uintptr_t)UMEM_END_VMA){
         rwxug_flags |= PTE_U;
     }
 

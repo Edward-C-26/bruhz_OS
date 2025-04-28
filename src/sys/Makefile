@@ -127,6 +127,7 @@ QEMUOPTS += -device virtio-blk-device,drive=blk0
 # serial device
 QEMUOPTS += -serial mon:stdio
 QEMUOPTS += -serial pty
+QEMUOPTS += -monitor pty
 
 all: kernel.elf
 

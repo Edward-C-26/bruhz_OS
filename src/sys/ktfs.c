@@ -2288,7 +2288,7 @@ static int ktfs_find_free_block(uint32_t *block_num_out) {
 
             // ensure found block is in valid range
             if(potential_block_num < ktfs_sb.block_count && potential_block_num >= first_data_block) {
-                int changed = modify_bitmap_bit((uint8_t *)bitmap_block_ptr, bit_index_in_block, 1); // set used
+                //int changed = modify_bitmap_bit((uint8_t *)bitmap_block_ptr, bit_index_in_block, 1); // set used
 
                 // release bitmap block
                 cache_release_block(ktfs_cache, bitmap_block_ptr, 1); // mark dirty

@@ -17,7 +17,7 @@ ULIB_OBJS = \
 	syscall.o \
 	heap.o
 
-ULIB_LD = no_umode.ld
+ULIB_LD = umode.ld
 
 ifeq ($(UMODE), 1)
 	ULIB_OBJS += start.o
@@ -41,6 +41,9 @@ all: $(ALL_TARGETS)
 
 hello.elf: $(ULIB_OBJS) hello.o | bin
 	$(LD) -T $(ULIB_LD) -o bin/$@ $^
+
+stest.elf: $(ULIB_OBJS) sysArg_test.o
+	$(LD) -T $(ULIB_LD) -o $@ $^
 
 bin: 
 	mkdir $@
