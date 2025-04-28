@@ -216,6 +216,7 @@ void process_exit(void) {
 
     //Flush the cache
     int res = fsflush();
+    sfence_vma();
     if(res < 0){
         kprintf("process_exit: Error with cache flush");
     }

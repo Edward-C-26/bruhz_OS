@@ -263,6 +263,8 @@ void memory_init(void) {
     // TODO: Initialize the free chunk list here
     //One page chunk is allocated with pages from the end of the heap to the end of RAM
 
+    sfence_vma();
+
     void *first_free_page_addr = (void*)ROUND_UP((uintptr_t)heap_end, PAGE_SIZE); // page align
     if(first_free_page_addr < RAM_END) {
         free_chunk_list = (struct page_chunk *) first_free_page_addr;
@@ -332,14 +334,11 @@ mtag_t discard_active_mspace(void) {
     return prev;
 }
 
-void look(){
-}
-
 //Helper function that walks through the page table for the current address space
 //Walks to the index of the provided virtual address and returns if
 //Int create makes function create new levels to page table if they don't exist
 //If int=0, no new levels will be created and the function will return if it is invalid
-struct pte* help_ptab_walk(uintptr_t vma, int create) {
+static struct pte* help_ptab_walk(uintptr_t vma, int create) {
     struct pte *root_table = active_space_ptab();
     if(root_table == NULL) {
         kprintf("PTW Error: Active page root table is NULL.\n");
@@ -353,7 +352,6 @@ struct pte* help_ptab_walk(uintptr_t vma, int create) {
     struct pte *lvl1_table;
     if(!PTE_VALID(*pte2)) {
         if(!create) return NULL; // no valid L1 table
-        look();
 
         lvl1_table = alloc_phys_page();
         if(!lvl1_table) {
@@ -364,6 +362,7 @@ struct pte* help_ptab_walk(uintptr_t vma, int create) {
         memset(lvl1_table, 0, PAGE_SIZE);
 
         *pte2 = ptab_pte(lvl1_table, PTE_U);
+        sfence_vma();
     } else if(PTE_LEAF(*pte2)) {
         // GIGAPAGE
         lvl1_table = pageptr(pte2->ppn);
@@ -385,6 +384,7 @@ struct pte* help_ptab_walk(uintptr_t vma, int create) {
         }
         memset(lvl0_table, 0, PAGE_SIZE);
         *pte1 = ptab_pte(lvl0_table, PTE_U);
+        sfence_vma();
     } else if(PTE_LEAF(*pte1)) {
         kprintf("PTW Info: Megapage mapping at L1.");
         return NULL;
@@ -434,6 +434,7 @@ void * map_page(uintptr_t vma, void * pp, int rwxug_flags) {
     *map_pte = leaf_pte(pp, rwxug_flags);
 
     //Returns newly mapped virtual address
+    sfence_vma();
     return (void *) vma;
 }
 
@@ -445,7 +446,7 @@ void * map_range(uintptr_t vma, size_t size, void * pp, int rwxug_flags) {
     //For each page in map_range, call map_page with necessary offsets
     void * result;
     for(size_t offset = 0; offset < size_pagediv; offset += PAGE_SIZE){
-        result = map_page(vma+offset, pp+offset, rwxug_flags);
+        result = map_page(vma+offset, (pp+offset), rwxug_flags);
         if(result != vma+offset){
             kprintf("map_range: Error, unable to map vaddr: %x to paddr: %x\n", vma+offset, pp+offset);
             return NULL;
@@ -466,6 +467,8 @@ void * alloc_and_map_range(uintptr_t vma, size_t size, int rwxug_flags) {
     if(phys_pp == NULL){
         kprintf("alloc_and_map_range: Error, unable to map vaddr: %x\n", vma);
     }
+    //struct pte * ept_pte = help_ptab_walk(3221226268, 0);
+    //kprintf("EPT PAGE: %lx, EPT FLAGS: %lx\n", pageptr(ept_pte->ppn), ept_pte->flags);
 
     return (void *) phys_pp; 
 }
@@ -482,11 +485,13 @@ void set_range_flags(const void * vp, size_t size, int rwxug_flags) {
         struct pte * pte_walk = help_ptab_walk(vma+offset, 0);
         if(pte_walk == NULL){
             //Invalid or uninitialized vma, go to next loop iteration
+            sfence_vma();
             continue;
         }
         //If pte is not a null pte, set its flags
         if(PTE_VALID(*pte_walk)){
             pte_walk->flags = rwxug_flags | PTE_V;
+            sfence_vma();
         }
     }
     return; 
@@ -504,12 +509,14 @@ void unmap_and_free_range(void * vp, size_t size) {
         struct pte * pte_walk = help_ptab_walk(vma+offset, 0);
         if(pte_walk == NULL){
             //Invalid or uninitialized vma, go to next loop iteration
+            sfence_vma();
             continue;
         }
         //If pte is not a null pte, unmap and free it
         if(PTE_VALID(*pte_walk)){
             void * page_ptr = pageptr(pte_walk->ppn);
             *pte_walk = null_pte();
+            sfence_vma();
             free_phys_page(page_ptr);
         }
     }
@@ -652,7 +659,7 @@ int handle_umode_page_fault(struct trap_frame * tfr, uintptr_t vma) {
 
     //VMA is valid, use allocate and map it to carry out lazy allocation
     void * phys_page = alloc_phys_page();
-    map_page(vma, phys_page, PTE_U | PTE_R | PTE_W | PTE_X); // map with read write and instruction
+    map_page(vma, phys_page, PTE_U | PTE_R | PTE_W); // map with read write and instruction
 
     return 1; // trap handled
 }
