@@ -339,7 +339,7 @@ void look(){
 //Walks to the index of the provided virtual address and returns if
 //Int create makes function create new levels to page table if they don't exist
 //If int=0, no new levels will be created and the function will return if it is invalid
-static struct pte* help_ptab_walk(uintptr_t vma, int create) {
+struct pte* help_ptab_walk(uintptr_t vma, int create) {
     struct pte *root_table = active_space_ptab();
     if(root_table == NULL) {
         kprintf("PTW Error: Active page root table is NULL.\n");
@@ -363,7 +363,7 @@ static struct pte* help_ptab_walk(uintptr_t vma, int create) {
 
         memset(lvl1_table, 0, PAGE_SIZE);
 
-        *pte2 = ptab_pte(lvl1_table, 0);
+        *pte2 = ptab_pte(lvl1_table, PTE_U);
     } else if(PTE_LEAF(*pte2)) {
         // GIGAPAGE
         lvl1_table = pageptr(pte2->ppn);
@@ -384,7 +384,7 @@ static struct pte* help_ptab_walk(uintptr_t vma, int create) {
             return NULL;
         }
         memset(lvl0_table, 0, PAGE_SIZE);
-        *pte1 = ptab_pte(lvl0_table, 0);
+        *pte1 = ptab_pte(lvl0_table, PTE_U);
     } else if(PTE_LEAF(*pte1)) {
         kprintf("PTW Info: Megapage mapping at L1.");
         return NULL;
@@ -415,9 +415,20 @@ static struct pte* help_ptab_walk(uintptr_t vma, int create) {
 // mapping megapages and gigapages.
 
 void * map_page(uintptr_t vma, void * pp, int rwxug_flags) {
+    //Make sure VMA beginds at the start of the page
+    vma = ROUND_DOWN(vma, PAGE_SIZE);
+
     //Use helper function to find pointer to pte in page table to map pp to
     //Create argument is set to 1 so that page table subtables are created if needed
     struct pte * map_pte = help_ptab_walk(vma, 1);
+
+    //If page mapped from kernel: G=1, if mapped from user: U=1
+    if(vma < RAM_END && vma >= 0){
+        rwxug_flags |= PTE_G;
+    }
+    else if(vma >= UMEM_START_VMA && vma < UMEM_END_VMA){
+        rwxug_flags |= PTE_U;
+    }
 
     //Sets PPN and flags of pte, automatically sets V, D, A flags
     *map_pte = leaf_pte(pp, rwxug_flags);
@@ -429,6 +440,7 @@ void * map_page(uintptr_t vma, void * pp, int rwxug_flags) {
 void * map_range(uintptr_t vma, size_t size, void * pp, int rwxug_flags) {
     //Size is in bytes, round up to nearest PAGE_NUM to determine pages to map
     size_t size_pagediv = ROUND_UP(size, PAGE_SIZE);
+    vma = ROUND_DOWN(vma, PAGE_SIZE);
 
     //For each page in map_range, call map_page with necessary offsets
     void * result;
@@ -447,6 +459,7 @@ void * alloc_and_map_range(uintptr_t vma, size_t size, int rwxug_flags) {
     //Call alloc_phys_pages with cnt determined by size/PAGE_SIZE rounded up
     unsigned int cnt = ROUND_UP(size, PAGE_SIZE)/PAGE_SIZE;
     void * pp_chunk = alloc_phys_pages(cnt);
+    vma = ROUND_DOWN(vma, PAGE_SIZE);
 
     //Call map range on the chunk of allocated physical memory
     void * phys_pp = map_range(vma, size, pp_chunk, rwxug_flags);
@@ -461,6 +474,7 @@ void set_range_flags(const void * vp, size_t size, int rwxug_flags) {
     //Round size up to the nearest page and cast vp as vma
     size_t size_pagediv = ROUND_UP(size, PAGE_SIZE);
     uintptr_t vma = (uintptr_t)vp;
+    vma = ROUND_DOWN(vma, PAGE_SIZE);
 
     //Loop through the page table entries in the range and set their flags
     //Automatically sets valid, skips over unmapped, null, and invalid ptes
@@ -482,6 +496,7 @@ void unmap_and_free_range(void * vp, size_t size) {
     //Round size up to the nearest page and cast vp as vma
     size_t size_pagediv = ROUND_UP(size, PAGE_SIZE);
     uintptr_t vma = (uintptr_t)vp;
+    vma = ROUND_DOWN(vma, PAGE_SIZE);
 
     //Loop through the page table entries in the range sets pte to NULL and frees their pages
     //Skips over invalid or uninitialized pages
@@ -623,6 +638,7 @@ unsigned long free_phys_page_count(void) {
  * @return int: returns 0 if the fault is fatal else 1 if not
  */
 int handle_umode_page_fault(struct trap_frame * tfr, uintptr_t vma) {
+    vma = ROUND_DOWN(vma, PAGE_SIZE);
     //If the vma is outside of the user range or already allocated, return 0
     if(vma >= USER_END || vma < USER_START){
         kprintf("handle_umode_page_fault(): Error, user trying to claim page: %x outside of user memory", vma);
@@ -636,7 +652,7 @@ int handle_umode_page_fault(struct trap_frame * tfr, uintptr_t vma) {
 
     //VMA is valid, use allocate and map it to carry out lazy allocation
     void * phys_page = alloc_phys_page();
-    map_page(vma, phys_page, PTE_U | PTE_R | PTE_W); // map with read write
+    map_page(vma, phys_page, PTE_U | PTE_R | PTE_W | PTE_X); // map with read write and instruction
 
     return 1; // trap handled
 }

@@ -112,17 +112,17 @@ void handle_umode_exception(unsigned int cause, struct trap_frame * tfr) {
         case RISCV_SCAUSE_STORE_ACCESS_FAULT:
         case RISCV_SCAUSE_INSTR_ACCESS_FAULT:
             snprintf(msgbuf, sizeof(msgbuf),
-                "%s at %p for %p in S mode",
+                "%s at %p for %p in U mode",
                 name, (void*)tfr->sepc, (void*)csrr_stval());
             break;
         default:
             snprintf(msgbuf, sizeof(msgbuf),
-                "%s at %p in S mode",
+                "%s at %p in U mode",
                 name, (void*)tfr->sepc);
         }
     } else {
         snprintf(msgbuf, sizeof(msgbuf),
-            "Exception %d at %p in S mode",
+            "Exception %d at %p in U mode",
             cause, (void*)tfr->sepc);
     }
     

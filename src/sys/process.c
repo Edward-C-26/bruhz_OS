@@ -133,7 +133,7 @@ int process_exec(struct io * exeio, int argc, char ** argv) {
     }
 
     // map physical page to top of user memory
-    uintptr_t user_stack_vma_top = UMEM_END_VMA;
+    uintptr_t user_stack_vma_top = UMEM_END_VMA-1;
     uintptr_t user_stack_vma_base = user_stack_vma_top - PAGE_SIZE;
     
     // map with user R/W perms
