@@ -165,8 +165,8 @@ int process_exec(struct io * exeio, int argc, char ** argv) {
 
     tf.sepc = (void*) entry_point;
 
-    tf.tp = kernel_sp[0];
-    tf.gp = kernel_sp[1];
+    tf.tp = (void*)kernel_sp[0];
+    tf.gp = (void*)kernel_sp[1];
 
 
     // set status register for return to user mode

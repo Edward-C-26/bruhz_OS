@@ -19,7 +19,7 @@ extern char _kimg_end[];
 
 void main(void) {
     struct io *blkio;
-    struct io *termio;
+    //struct io *termio;
     struct io *trekio;
     int result;
     int i;

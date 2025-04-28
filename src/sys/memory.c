@@ -446,8 +446,8 @@ void * map_range(uintptr_t vma, size_t size, void * pp, int rwxug_flags) {
     //For each page in map_range, call map_page with necessary offsets
     void * result;
     for(size_t offset = 0; offset < size_pagediv; offset += PAGE_SIZE){
-        result = map_page(vma+offset, (pp+offset), rwxug_flags);
-        if(result != vma+offset){
+        result = map_page((size_t)vma+offset, (void*)((size_t)pp+offset), rwxug_flags);
+        if((size_t)result != (size_t)vma+offset){
             kprintf("map_range: Error, unable to map vaddr: %x to paddr: %x\n", vma+offset, pp+offset);
             return NULL;
         }
