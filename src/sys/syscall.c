@@ -180,7 +180,11 @@ int sysexec(int fd, int argc, char ** argv) {
 
 
 int sysfork(const struct trap_frame * tfr) {
-    return 0; 
+    if(!tfr) return -EINVAL;
+
+    int child_pid = process_fork(tfr);
+
+    return child_pid;
 }
 
 // Inputs:

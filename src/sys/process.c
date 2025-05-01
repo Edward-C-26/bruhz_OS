@@ -22,6 +22,7 @@
 #include "io.h"
 #include "string.h"
 #include "thread.h"
+#include "thread.c"
 #include "riscv.h"
 #include "trap.h"
 #include "memory.h"
@@ -184,9 +185,121 @@ int process_exec(struct io * exeio, int argc, char ** argv) {
     return -EIO; 
 }
 
-//int process_fork(const struct trap_frame * tfr) {
-//    return 0; 
-//}
+// Input:
+//      const struct trap_frame * tfr: Ptr to parent process trap frame at time of fork syscall
+//
+// Output:
+//      int: Child's PID to parent process on success, error code otherwise
+//
+// Description:
+//      Creates a child by allocating resources (process, thread, trap frame copy),
+//      duplicates parent memory space as well as the IO descriptor table, spawns new kernel thread
+//      for child and returns child PID.
+//
+// Side Effects:
+//      Creates new thread and process. Allocates memory. Increments reference counts for shared IO objs.
+//      Clones address space.
+int process_fork(const struct trap_frame * tfr) {
+    struct process *parent_proc = current_process();
+    struct process *child_proc = NULL;
+    struct thread *child_thread = NULL;
+    int child_pid = -1;
+    int child_tid = -1;
+    int i;
+    int result = 0;
+    struct trap_frame *tfr_copy = NULL;
+
+    // find free process slot
+    for(i=0; i < NPROC; i++) {
+        if(proctab[i] == NULL) {
+            child_pid = i;
+            break;
+        }
+    }
+
+    if(child_pid == -1) {
+        kprintf("process_fork error: No free process slot.\n");
+        return -EMPROC;
+    }
+
+    // allocate child process struct
+    child_proc = kcalloc(1, sizeof(struct process));
+    if(!child_proc) {
+        kprintf("process_fork error: Failed allocation for child process struct.\n");
+        return -ENOMEM;
+    }
+
+    // copy parent trap frame
+    tfr_copy = kmalloc(sizeof(struct trap_frame));
+    if(!tfr_copy) {
+        // trap frame allocation failed
+        kfree(child_proc);
+        return -ENOMEM;
+    }
+    memcpy(tfr_copy, tfr, sizeof(struct trap_frame));
+
+    // spawn child thread
+    child_tid = thread_spawn("child_fork", (void (*)(void))fork_child_entry, (uint64_t)tfr_copy);
+    if(child_tid < 0) {
+        // thread spawn failed
+        kprintf("proces_fork error: thread_spwn failed.\n");
+        kfree(tfr_copy);
+        kfree(child_proc);
+    }
+
+    child_proc->idx = child_pid;
+    child_proc->tid = child_tid;
+
+    // memory space handling
+    child_proc->mtag = clone_active_mspace();
+    if(!child_proc->mtag) {
+        kprintf("process_fork error: Failed to clone memory space.\n");
+        kfree(tfr_copy);
+        kfree(child_proc);
+        return -ENOMEM;
+    }
+    
+    // duplicate IO table
+    for(i = 0; i < PROCESS_IOMAX; i++) {
+        if(parent_proc->iotab[i] != NULL) {
+            child_proc->iotab[i] = parent_proc->iotab[i];
+            ioref(child_proc->iotab[i]); // increment ref count
+        }
+        else child_proc->iotab[i] = NULL;
+    }
+
+    thread_set_process(child_tid, child_proc);
+    proctab[child_pid] = child_proc;
+    return child_pid;
+}
+
+// Kernel entry point for newly forked child thread, sets return value to 0 for child,
+// switches to child mem space, frees the copied trap frame and then jumps to u mode.
+static void fork_child_entry(struct trap_frame *parent_tfr_copy) {
+    struct process *child_proc = current_process();
+    struct thread *child_thread = TP;
+    struct trap_frame child_tfr;
+
+    assert(child_proc != NULL);
+    assert(child_thread != NULL);
+    assert(parent_tfr_copy != NULL); 
+
+    memcpy(&child_tfr, parent_tfr_copy, sizeof(struct trap_frame));
+
+    kfree(parent_tfr_copy);
+    parent_tfr_copy = NULL;
+
+    child_tfr.a0 = 0; // return 0 to child
+
+    // switch mspace
+    switch_mspace(child_proc->mtag);
+
+    // jump to u mode
+    trap_frame_jump(&child_tfr, child_thread->stack_anchor);
+
+    // shouldn't come here
+    panic("fork_child_entry: trap_frame_jump returned");
+}
 
 // Inputs:
 //      None
