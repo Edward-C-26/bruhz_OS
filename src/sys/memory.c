@@ -298,9 +298,66 @@ mtag_t switch_mspace(mtag_t mtag) {
 }
 
 mtag_t clone_active_mspace(void) {
-    mtag_t TODO; 
-    TODO = 0; 
-    return TODO; 
+    struct pte *parent_root_kva = active_space_ptab();
+    if(!parent_root_kva) return 0;
+
+    // clone level 2 table
+    struct pte *child_root_kva = clone_pte_level(parent_root_kva, ROOT_LEVEL);
+    // failed cloning root page table
+    if(!child_root_kva) return 0;
+    return ptab_to_mtag(child_root_kva, 0); 
+}
+
+static struct pte *clone_pte_level(const struct pte *parent_table_kva, int level) {
+    struct pte *child_table_kva = alloc_phys_page();
+    if (!child_table_kva) return NULL;
+    memset(child_table_kva, 0, PAGE_SIZE);
+
+    for (int i = 0; i < PTE_CNT; ++i) {
+        struct pte parent_pte = parent_table_kva[i];
+
+        if (!PTE_VALID(parent_pte)) continue;
+
+        if (PTE_GLOBAL(parent_pte)) {
+            // copy pte directly if global
+            child_table_kva[i] = parent_pte;
+        } else if (!PTE_LEAF(parent_pte)) {
+            if (level == 0) {
+                 kprintf("Clone Error: Non leaf PTE found at L0.\n");
+                 continue;
+            }
+            // clone next level table with recursion
+            struct pte *parent_next_level_kva = pageptr(parent_pte.ppn);
+            struct pte *child_next_level_kva = clone_pte_level(parent_next_level_kva, level - 1);
+            if (!child_next_level_kva) {
+                kprintf("Clone Error: Recursive clone failed.\n");
+                continue;
+            }
+            // point child current level PTE to newly cloned next level table
+            child_table_kva[i] = ptab_pte(child_next_level_kva, 0); // non leaf and non global
+        } else {
+            // leaf PTE
+            void* parent_page_phys = pageptr(parent_pte.ppn);
+            void* parent_page_kva = parent_page_phys; // *Assume kernel directly maps phys RAM
+            void* child_page_phys = NULL;
+            size_t page_size_to_alloc = (level == 0) ? PAGE_SIZE : MEGA_SIZE;
+            unsigned int num_pages = page_size_to_alloc / PAGE_SIZE;
+
+            child_page_phys = alloc_phys_pages(num_pages);
+            if (!child_page_phys) {
+                 kprintf("Clone Error: Failed to alloc %u pages for leaf copy.\n", num_pages);
+                 continue;
+            }
+            void* child_page_kva = child_page_phys;
+
+            // copy parent page content to child page
+            memcpy(child_page_kva, parent_page_kva, page_size_to_alloc);
+
+            // create PTE pointing to new phys pages, preserving flags
+            child_table_kva[i] = leaf_pte(child_page_kva, parent_pte.flags & (PTE_R|PTE_W|PTE_X|PTE_U));
+        }
+    }
+    return child_table_kva;
 }
 
 /**
