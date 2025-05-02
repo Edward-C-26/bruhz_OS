@@ -202,12 +202,11 @@ int process_exec(struct io * exeio, int argc, char ** argv) {
 int process_fork(const struct trap_frame * tfr) {
     struct process *parent_proc = current_process();
     struct process *child_proc = NULL;
-    struct thread *child_thread = NULL;
     int child_pid = -1;
     int child_tid = -1;
     int i;
-    int result = 0;
-    struct trap_frame *tfr_copy = NULL;
+    struct condition fork_done;
+    struct lock fork_lock;
 
     // find free process slot
     for(i=0; i < NPROC; i++) {
@@ -222,31 +221,20 @@ int process_fork(const struct trap_frame * tfr) {
         return -EMPROC;
     }
 
-    // allocate child process struct
-    child_proc = kcalloc(1, sizeof(struct process));
-    if(!child_proc) {
-        kprintf("process_fork error: Failed allocation for child process struct.\n");
-        return -ENOMEM;
-    }
+    // setup sync
+    lock_init(&fork_lock);
+    condition_init(&fork_done, "fork_sync");
 
-    // copy parent trap frame
-    tfr_copy = kmalloc(sizeof(struct trap_frame));
-    if(!tfr_copy) {
-        // trap frame allocation failed
-        kfree(child_proc);
-        return -ENOMEM;
-    }
-    memcpy(tfr_copy, tfr, sizeof(struct trap_frame));
-
-    // spawn child thread
-    child_tid = thread_spawn("child_fork", (void (*)(void))fork_child_entry, (uint64_t)tfr_copy);
+    // spawn child kernel thread
+    child_tid = thread_spawn("child_fork", (void (*)(void))fork_func, (uint64_t)&fork_done, (uint64_t)tfr);
     if(child_tid < 0) {
         // thread spawn failed
-        kprintf("proces_fork error: thread_spwn failed.\n");
-        kfree(tfr_copy);
+        kprintf("proces_fork error: thread_spawn failed.\n");
         kfree(child_proc);
+        return child_tid;
     }
 
+    // init child process struct
     child_proc->idx = child_pid;
     child_proc->tid = child_tid;
 
@@ -254,7 +242,6 @@ int process_fork(const struct trap_frame * tfr) {
     child_proc->mtag = clone_active_mspace();
     if(!child_proc->mtag) {
         kprintf("process_fork error: Failed to clone memory space.\n");
-        kfree(tfr_copy);
         kfree(child_proc);
         return -ENOMEM;
     }
@@ -270,35 +257,18 @@ int process_fork(const struct trap_frame * tfr) {
 
     thread_set_process(child_tid, child_proc);
     proctab[child_pid] = child_proc;
+
+    // modify tfr wait for child
+    struct trap_frame *modified_tfr = (struct trap_frame *)tfr;
+    long original_a0 = modified_tfr->a0;
+
+    lock_acquire(&fork_lock);
+    modified_tfr->a0 = 0;
+    condition_wait(&fork_done);
+    modified_tfr->a0 = original_a0;
+    lock_release(&fork_lock);
+
     return child_pid;
-}
-
-// Kernel entry point for newly forked child thread, sets return value to 0 for child,
-// switches to child mem space, frees the copied trap frame and then jumps to u mode.
-static void fork_child_entry(struct trap_frame *parent_tfr_copy) {
-    struct process *child_proc = current_process();
-    struct thread *child_thread = TP;
-    struct trap_frame child_tfr;
-
-    assert(child_proc != NULL);
-    assert(child_thread != NULL);
-    assert(parent_tfr_copy != NULL); 
-
-    memcpy(&child_tfr, parent_tfr_copy, sizeof(struct trap_frame));
-
-    kfree(parent_tfr_copy);
-    parent_tfr_copy = NULL;
-
-    child_tfr.a0 = 0; // return 0 to child
-
-    // switch mspace
-    switch_mspace(child_proc->mtag);
-
-    // jump to u mode
-    trap_frame_jump(&child_tfr, child_thread->stack_anchor);
-
-    // shouldn't come here
-    panic("fork_child_entry: trap_frame_jump returned");
 }
 
 // Inputs:
@@ -402,6 +372,32 @@ int build_stack(void * stack, int argc, char ** argv) {
     return stksz;
 }
 
+// Inputs:
+//      struct condition *forked_cv: Ptr to condition variable
+//      struct trap_frame * tfr: Ptr to parent trap frame struct
+//
+// Output:
+//      None
+//
+// Description:
+//      Signals parent process with condition variable that child is ready to proceed,
+//      then prepares to jump to user mode with parent trap frame
 void fork_func(struct condition * done, struct trap_frame * tfr) {
-    return;
+    struct thread *child_thread = TP;
+    struct process *child_proc = current_process();
+
+    assert(child_proc != NULL);
+    assert(child_thread != NULL);
+    assert(done != NULL);
+    assert(tfr != NULL);
+    
+    assert(tfr->a0 == 0);
+
+    condition_broadcast(done);
+
+    switch_mspace(child_proc->mtag);
+
+    trap_frame_jump(tfr, child_thread->stack_anchor);
+
+    panic("fork_func: trap_frame_jump returned");
 }
