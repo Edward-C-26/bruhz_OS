@@ -717,6 +717,10 @@ int handle_umode_page_fault(struct trap_frame * tfr, uintptr_t vma) {
 
     //VMA is valid, use allocate and map it to carry out lazy allocation
     void * phys_page = alloc_phys_page();
+    if(phys_page == NULL){
+        kprintf("handle_umode_page_fault(): Error, no pages left");
+        return 0;
+    }
     map_page(vma, phys_page, PTE_U | PTE_R | PTE_W); // map with read write and instruction
 
     return 1; // trap handled
