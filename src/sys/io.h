@@ -74,4 +74,7 @@ extern int ioblksz(struct io * io);
 extern struct io * create_memory_io(void * buf, size_t size);
 extern struct io * create_seekable_io(struct io * io);
 
+//MP 3.3: Creates a pipe with a write io endpoint and read io endpoint
+extern void create_pipe(struct io ** wioptr, struct io ** rioptr);
+
 #endif // _IO_H_

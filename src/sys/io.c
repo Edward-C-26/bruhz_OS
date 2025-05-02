@@ -34,6 +34,24 @@ struct seekio {
     int blksz; // Block size of backing endpoint
 };
 
+//MP 3.3: Define struct for a pipe
+struct ringbuf {
+    unsigned int hpos; // head of queue (from where elements are removed)
+    unsigned int tpos; // tail of queue (where elements are inserted)
+    char * data;   //Ring buffer used for pipe has pointer to allocated page
+};
+
+struct pipe{
+    struct io wio;
+    struct io rio;
+    struct ringbuf pipe_buf;
+    struct condition buf_full;
+    struct condition buf_empty; 
+    int reader_open;
+    int writer_open;
+};
+
+
 // INTERNAL FUNCTION DEFINITIONS
 //
 
@@ -58,6 +76,19 @@ static long seekio_readat (
 
 static long seekio_writeat (
     struct io * io, unsigned long long pos, const void * buf, long len);
+
+static void rbuf_init(struct ringbuf * rbuf);
+static int rbuf_empty(const struct ringbuf * rbuf);
+static int rbuf_full(const struct ringbuf * rbuf);
+static void rbuf_putc(struct ringbuf * rbuf, char c);
+static char rbuf_getc(struct ringbuf * rbuf);
+
+static long wio_write(struct io * io, const void * buf, long len);
+static void wio_close(struct io * io);
+static long rio_read(struct io * io, void * buf, long bufsz);
+static void rio_close(struct io * io);
+static void pipe_close(struct pipe * pipe_ptr);
+ 
 
 
 // INTERNAL GLOBAL CONSTANTS
@@ -269,6 +300,8 @@ struct io * create_seekable_io(struct io * io) {
 
 };
 
+void create_pipe(struct io ** wioptr, struct io ** rioptr);
+
 // INTERNAL FUNCTION DEFINITIONS
 //
 
@@ -460,4 +493,232 @@ long seekio_writeat (
 {
     struct seekio * const sio = (void*)io - offsetof(struct seekio, io);
     return iowriteat(sio->bkgio, pos, buf, len);
+}
+
+//MP 3.3 create_pipe()
+
+void create_pipe(struct io ** wioptr, struct io ** rioptr){
+    //Check for NULL ptr
+    if(wioptr == NULL || rioptr == NULL){
+        kprintf("create_pipe(): Error NULL pointer input");
+        return;
+    }
+    //Allocate memory for the pipe struct
+    struct pipe *pipe_ptr = kmalloc(sizeof(struct pipe));
+
+    //Set up ring buffer for the pipe
+    void * pipe_page = alloc_phys_page();
+    pipe_ptr->pipe_buf.data = (char *) pipe_page;
+    rbuf_init(&pipe_ptr->pipe_buf);
+
+    //Set up condition variables for the pipe
+    condition_init(&pipe_ptr->buf_empty, "pipe_buf_empty");
+    condition_init(&pipe_ptr->buf_full, "pipe_buf_full");
+
+    //Open write io ptr and read io ptr and store them in the function args
+    static struct iointf wio_iointf = {
+        .close = &wio_close,
+        .cntl = NULL,
+        .read = NULL,
+        .write = &wio_write,
+        .readat = NULL,
+        .writeat = NULL
+    };
+    ioinit0(&pipe_ptr->wio, &wio_iointf);
+    *wioptr = ioaddref(&(pipe_ptr->wio));
+
+    static struct iointf rio_iointf = {
+        .close = &rio_close,
+        .cntl = NULL,
+        .read = &rio_read,
+        .write = NULL,
+        .readat = NULL,
+        .writeat = NULL
+    };
+    ioinit0(&pipe_ptr->rio, &rio_iointf);
+    *rioptr = ioaddref(&(pipe_ptr->rio));
+    
+    //Indicate that pipe_ptr has reader io ptr and writer io ptr open
+    pipe_ptr->reader_open = 1;
+    pipe_ptr->writer_open = 1;
+    
+    //Pipe struct has been allocated and initialized, return NULL
+    return;
+}
+
+
+//Called by wio io ptr to write to the pipe ring buffer
+long wio_write(struct io * io, const void * buf, long len){
+    //If the buffer has nothing to write, return
+    if(len < 1){
+        return 0;
+    }
+
+    //If buffer or io is NULL return error
+    if(buf == NULL || io == NULL){
+        kprintf("wio_write(): Error NULL pointer input");
+        return -EINVAL;
+    }
+
+    //Get the pipe pointer from the io pointer using the io pointer
+    struct pipe * const pipe_ptr = (void*)io - offsetof(struct pipe, wio);
+
+  //Write len characters to pipe_buf, if pipe_buf is full then condition wait
+  for(long i = 0; i < len; i++){
+    //Check if the reader still exists, if not return -EPIPE
+    if(!pipe_ptr->reader_open){
+        return -EPIPE;
+    }
+    //Contion wait for pipe_buf to not be full
+    while(rbuf_full(&pipe_ptr->pipe_buf)){
+      condition_wait(&pipe_ptr->buf_full);
+    }
+
+    //Put a character from buf pointer into pipe_buf, broadcast that pipe_buf no longer empty
+    rbuf_putc(&pipe_ptr->pipe_buf, ((char *)buf)[i]);
+    condition_broadcast(&pipe_ptr->buf_empty);
+
+  }
+  
+  //Return number of bytes written
+  return len; 
+}
+
+//Called to close the writeable io endpoint
+void wio_close(struct io * io){
+    //Check for NULL ptr
+    if(io == NULL){
+        kprintf("wio_close(): Error NULL pointer input");
+        return;
+    }
+    //If there are multiple instances of io enpoint, decrement refcnt and return
+    if(io->refcnt > 0){
+        io->refcnt -= 1;
+        return;
+    }
+
+    //Assert that there are no more io endpoints open
+    assert(io->refcnt == 0);
+    
+    //Get the pipe pointer from the io pointer using the io pointer
+    struct pipe * const pipe_ptr = (void*)io - offsetof(struct pipe, wio);
+
+    //Indicate that writable io endpoint was closed, free the pipe struct if reader freed
+    pipe_ptr->writer_open = 0;
+    if(!pipe_ptr->reader_open){
+        pipe_close(pipe_ptr);
+    }
+    return;
+
+}
+
+long rio_read(struct io * io, void * buf, long bufsz){
+    //If the buffer has nothing to write, return
+    if(bufsz < 1){
+        return 0;
+    }
+
+    //If buffer or io is NULL return error
+    if(buf == NULL || io == NULL){
+        kprintf("rio_read(): Error NULL pointer input");
+        return -EINVAL;
+    }
+
+    //Get the pipe pointer from the io pointer using the io pointer
+    struct pipe * const pipe_ptr = (void*)io - offsetof(struct pipe, wio);
+
+  //Read bufsz characters from write buf, if write_buf is empty then condition wait
+  for(long i = 0; i < bufsz; i++){
+    //Check if the writer still exists, if not return EOF
+    if(!pipe_ptr->writer_open){
+        return -1;  //-1 is equivalent to EOF
+    }
+    //Contion wait for pipe_buf to not be empty
+    while(rbuf_empty(&pipe_ptr->pipe_buf)){
+      condition_wait(&pipe_ptr->buf_empty);
+    }
+
+    //Read a character from pipe_buf, broadcast that pipe_buf no longer full
+    ((char *)buf)[i] = rbuf_getc(&pipe_ptr->pipe_buf);
+    condition_broadcast(&pipe_ptr->buf_full);
+
+  }
+  
+  //Return number of bytes written
+  return bufsz; 
+}
+
+void rio_close(struct io * io){
+    //Check for NULL ptr
+    if(io == NULL){
+        kprintf("rio_close(): Error NULL pointer input");
+        return;
+    }
+    //If there are multiple instances of io enpoint, decrement refcnt and return
+    if(io->refcnt > 0){
+        io->refcnt -= 1;
+        return;
+    }
+
+    //Assert that there are no more io endpoints open
+    assert(io->refcnt == 0);
+    
+    //Get the pipe pointer from the io pointer using the io pointer
+    struct pipe * const pipe_ptr = (void*)io - offsetof(struct pipe, rio);
+
+    //Indicate that readable io endpoint was closed, free the pipe struct if writer freed
+    pipe_ptr->reader_open = 0;
+    if(!pipe_ptr->writer_open){
+        pipe_close(pipe_ptr);
+    }
+    return;
+}
+
+void pipe_close(struct pipe * pipe_ptr){
+    //Ensure that pipe_ptr is not NULL
+    if(pipe_ptr == NULL){
+        kprintf("pipe_close(): Error NULL pointer input");
+        return;
+    }
+
+    //Free the ring buffer page and then the pipe struct
+    free_phys_page((void*)pipe_ptr->pipe_buf.data);
+    kfree(pipe_ptr);
+
+    return;
+}
+
+
+//Copied and modified ring buffer functions from uart.c
+void rbuf_init(struct ringbuf * rbuf) {
+    rbuf->hpos = 0;
+    rbuf->tpos = 0;
+}
+
+int rbuf_empty(const struct ringbuf * rbuf) {
+    return (rbuf->hpos == rbuf->tpos);
+}
+
+int rbuf_full(const struct ringbuf * rbuf) {
+    return ((uint16_t)(rbuf->tpos - rbuf->hpos) == PAGE_SIZE);
+}
+
+void rbuf_putc(struct ringbuf * rbuf, char c) {
+    uint_fast16_t tpos;
+
+    tpos = rbuf->tpos;
+    rbuf->data[tpos % PAGE_SIZE] = c;
+    asm volatile ("" ::: "memory");
+    rbuf->tpos = tpos + 1;
+}
+
+char rbuf_getc(struct ringbuf * rbuf) {
+    uint_fast16_t hpos;
+    char c;
+
+    hpos = rbuf->hpos;
+    c = rbuf->data[hpos % PAGE_SIZE];
+    asm volatile ("" ::: "memory");
+    rbuf->hpos = hpos + 1;
+    return c;
 }

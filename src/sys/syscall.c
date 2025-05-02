@@ -552,9 +552,73 @@ int sysioctl(int fd, int cmd, void * arg) {
 }
 
 
-
+// Inputs:
+//      int * wfdptr: pointer to fd to assign writeable io to, if negative find a valid one
+//      int * rfdptr: pointer to fd to assign readable io to, if negative find a valid one
+//
+// Outputs:
+//      int: return 0 if succesful, -EBADFD if fd error, and -EMFILE if no fd left in iotab
+//
+// Description:
+//      If wfdptr or rfdptr are negative, find a free fd in the table for them
+//      Call create_pipeline and assign the wio and rio to wfdptr and rfdptr in the io table
+//
+// Side Effects:
+//      Modifies the io table of the current process and creates a pipe
+//
 int syspipe(int * wfdptr, int * rfdptr) {
-    return 0;
+    //Check for NULL fd pointers, return error if either is NULL
+    if(wfdptr == NULL || rfdptr == NULL){
+        kprintf("syspipe(): Error NULL pointer input");
+        return -EBADFD;
+    }
+
+    struct process *proc = current_process();
+    //If *wfdptr is negative, find a free fd in iotab and assign it to *wfdptr
+    if(*wfdptr < 0){
+        for(int i = 0; i < PROCESS_IOMAX; i++){
+            if(proc->iotab[i] == NULL){
+                *wfdptr = i;
+            }
+        }
+        if(*wfdptr < 0){
+            kprintf("syspipe(): Error no free fd in iotab for *wfdptr");
+            return -EMFILE;
+        }
+    }
+
+    //If *rfdptr is negative, find a free fd in iotab and assign it to *rfdptr
+    if(*rfdptr < 0){
+        for(int i = 0; i < PROCESS_IOMAX; i++){
+            if(proc->iotab[i] == NULL){
+                *rfdptr = i;
+            }
+        }
+        if(*rfdptr < 0){
+            kprintf("syspipe(): Error no free fd in iotab for *rfdptr");
+            return -EMFILE;
+        }
+    }
+
+    //Check to ensure that provided or found fd are valid
+    if(*rfdptr == *wfdptr || *rfdptr >= PROCESS_IOMAX || * wfdptr >= PROCESS_IOMAX){
+        kprintf("syspipe(): Error invalid fd");
+        return -EBADFD;
+    }
+    if(proc->iotab[*rfdptr] != NULL || proc->iotab[*wfdptr] != NULL){
+        kprintf("syspipe(): Error provided fd is occupied in iotab");
+        return -EBADFD;
+    }
+
+    //Create the pipe and store its read and write io pointers to *rfdptr and *wfdptr in iotab
+    struct io * wio = NULL;
+    struct io * rio = NULL;
+    create_pipe(&wio, &rio);
+
+    proc->iotab[*wfdptr] = wio;
+    proc->iotab[*rfdptr] = rio;
+
+    return 0;   //Succesful syspipe run, wfdptr points to fd of wio and rfdptr points to fd of rio
 }
 
 
