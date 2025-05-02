@@ -25,4 +25,6 @@
 #define SYSCALL_IOCTL   19  // issue ioctl on fd
 #define SYSCALL_PIPE    20  // create a pipe
 
+#define SYSCALL_IODUP   21  //MP 3.3: Duplicates an IO pointer
+
 #endif // _SCNUM_H_

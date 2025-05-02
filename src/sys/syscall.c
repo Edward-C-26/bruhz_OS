@@ -56,6 +56,8 @@ static int syspipe(int * wfdptr, int * rfdptr);
 
 static int sysfscreate(const char* name); 
 static int sysfsdelete(const char* name);
+
+static int sysiodup(int oldfd, int newfd);
 // EXPORTED FUNCTION DEFINITIONS
 //
 
@@ -142,6 +144,9 @@ int64_t syscall(const struct trap_frame * tfr) {
             break;
         case SYSCALL_PIPE:
             return syspipe((int *)tfr->a0, (int *)tfr->a1);
+            break;
+        case SYSCALL_IODUP:
+            return sysiodup((int)tfr->a0, (int)tfr->a1);
             break;
         default:
             return -ENOTSUP;    //If a7 doesn't match supported functions, return error
@@ -589,5 +594,40 @@ int sysfsdelete(const char* name) {
         kprintf("sysfsdelete: Error");
     }
     return res; 
+}
+
+
+// Inputs:
+//      int oldfd: file descriptor that is index to io pointer to duplicate in iotab
+//      int newfd: file descriptor that is index in iotab where duplicate is stored
+//
+// Outputs:
+//      int: fd of new reference to duplicated io pointer
+//
+// Description:
+//      Ensures that oldfd is valid and full and new fd is valid and empty
+//      Adds a reference to io ptr in oldref, increments refcnt, and stores it in newref
+//
+// Side Effects:
+//      Modifies iotab and increments refcnt of io object
+//
+int sysiodup(int oldfd, int newfd){
+    struct process *proc = current_process();
+    //Ensure that old fd is valid and return an error if not
+    if (oldfd < 0 || oldfd >= PROCESS_IOMAX || proc->iotab[oldfd] == NULL) {
+        kprintf("sysiodup: Error bad or empty old fd");
+        return -EBADFD;
+    }
+
+    //Ensure that new fd is valid and return an error if not
+    if (newfd < 0 || newfd >= PROCESS_IOMAX || proc->iotab[newfd] != NULL) {
+        kprintf("sysiodup: Error bad or full new fd");
+        return -EBADFD;
+    }
+
+    //Increment the reference count of io ptr in old fd and store new io ptr in new fd
+    proc->iotab[newfd] = ioaddref(proc->iotab[oldfd]);
+
+    return newfd;   //Return fd of new reference to the io ptr
 }
 
