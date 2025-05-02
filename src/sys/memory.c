@@ -297,16 +297,6 @@ mtag_t switch_mspace(mtag_t mtag) {
     return prev;
 }
 
-mtag_t clone_active_mspace(void) {
-    struct pte *parent_root_kva = active_space_ptab();
-    if(!parent_root_kva) return 0;
-
-    // clone level 2 table
-    struct pte *child_root_kva = clone_pte_level(parent_root_kva, ROOT_LEVEL);
-    // failed cloning root page table
-    if(!child_root_kva) return 0;
-    return ptab_to_mtag(child_root_kva, 0); 
-}
 
 static struct pte *clone_pte_level(const struct pte *parent_table_kva, int level) {
     struct pte *child_table_kva = alloc_phys_page();
@@ -358,6 +348,17 @@ static struct pte *clone_pte_level(const struct pte *parent_table_kva, int level
         }
     }
     return child_table_kva;
+}
+
+mtag_t clone_active_mspace(void) {
+    struct pte *parent_root_kva = active_space_ptab();
+    if(!parent_root_kva) return 0;
+
+    // clone level 2 table
+    struct pte *child_root_kva = clone_pte_level(parent_root_kva, ROOT_LEVEL);
+    // failed cloning root page table
+    if(!child_root_kva) return 0;
+    return ptab_to_mtag(child_root_kva, 0); 
 }
 
 /**

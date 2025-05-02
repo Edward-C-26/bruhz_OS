@@ -22,7 +22,6 @@
 #include "io.h"
 #include "string.h"
 #include "thread.h"
-#include "thread.c"
 #include "riscv.h"
 #include "trap.h"
 #include "memory.h"
@@ -250,7 +249,7 @@ int process_fork(const struct trap_frame * tfr) {
     for(i = 0; i < PROCESS_IOMAX; i++) {
         if(parent_proc->iotab[i] != NULL) {
             child_proc->iotab[i] = parent_proc->iotab[i];
-            ioref(child_proc->iotab[i]); // increment ref count
+            ioaddref(child_proc->iotab[i]); // increment ref count
         }
         else child_proc->iotab[i] = NULL;
     }
@@ -383,7 +382,7 @@ int build_stack(void * stack, int argc, char ** argv) {
 //      Signals parent process with condition variable that child is ready to proceed,
 //      then prepares to jump to user mode with parent trap frame
 void fork_func(struct condition * done, struct trap_frame * tfr) {
-    struct thread *child_thread = TP;
+    struct thread *child_thread = helper_get_tp();
     struct process *child_proc = current_process();
 
     assert(child_proc != NULL);
@@ -397,7 +396,11 @@ void fork_func(struct condition * done, struct trap_frame * tfr) {
 
     switch_mspace(child_proc->mtag);
 
-    trap_frame_jump(tfr, child_thread->stack_anchor);
+    void * kernel_sp = helper_kern_anchor();
+    //Trap.S says that a1 should be sp - sizeof(trap frame)
+    kernel_sp -= sizeof(struct trap_frame);
+
+    trap_frame_jump(tfr, kernel_sp);
 
     panic("fork_func: trap_frame_jump returned");
 }
