@@ -130,6 +130,12 @@ int64_t syscall(const struct trap_frame * tfr) {
         case SYSCALL_FSOPEN:
             return sysfsopen((int)tfr->a0, (const char *)tfr->a1);
             break;
+        case SYSCALL_FSCREATE:
+            return sysfscreate((const char *)tfr->a0);
+            break;
+        case SYSCALL_FSDELETE:
+            return sysfsdelete((const char *)tfr->a0);
+            break;
         case SYSCALL_CLOSE:
             return sysclose((int)tfr->a0);
             break;
