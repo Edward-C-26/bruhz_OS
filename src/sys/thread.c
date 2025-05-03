@@ -23,6 +23,7 @@
 #include "riscv.h"
 #include "intr.h"
 #include "memory.h"
+#include "process.h"
 #include "error.h"
 
 #include <stdarg.h>
@@ -486,7 +487,7 @@ void thread_reclaim(int tid) {
 
 struct thread * create_thread(const char * name) {
     struct thread_stack_anchor * anchor;
-    void * stack_page;
+    void * stack_page_kva = NULL;
     struct thread * thr;
     int tid;
 
@@ -499,18 +500,32 @@ struct thread * create_thread(const char * name) {
         if (thrtab[tid] == NULL)
             break;
     
-    if (tid == NTHR)
+    if (tid >= NTHR) {
+        kprintf("create_thread: No free thread slots.\n");
         return NULL;
+    }
     
     // Allocate a struct thread and a stack
 
     thr = kcalloc(1, sizeof(struct thread));
+    if (!thr) {
+        kprintf("create_thread: Failed to allocate struct thread.\n");
+        return NULL;
+    }
+
     
-    stack_page = kmalloc(STACK_SIZE);
-    anchor = stack_page + STACK_SIZE;
-    anchor -= 1; // anchor is at base of stack
-    thr->stack_lowest = stack_page;
+    stack_page_kva = alloc_phys_page();
+    if (!stack_page_kva) {
+        kprintf("create_thread: Failed to allocate kernel stack page.\n");
+        kfree(thr);
+        return NULL;
+    }
+    // set stack pointer at base, set stack size as exactly 1 page
+    anchor = (struct thread_stack_anchor *)((char*)stack_page_kva + PAGE_SIZE - sizeof(struct thread_stack_anchor));
+
+    thr->stack_lowest = stack_page_kva;
     thr->stack_anchor = anchor;
+
     anchor->ktp = thr;
     anchor->kgp = NULL;
 
@@ -518,8 +533,14 @@ struct thread * create_thread(const char * name) {
 
     thr->id = tid;
     thr->name = name;
+    thr->name = (name != NULL) ? name : "unnamed";
     thr->parent = TP;
-    thr->lock_list = NULL;  //MP 3.1: Initialize the lock list head to NULL
+    thr->lock_list = NULL;
+    thr->thrd_proc = NULL;
+    thr->state = THREAD_UNINITIALIZED;
+    thr->list_next = NULL;
+    thr->wait_cond = NULL;
+    condition_init(&thr->child_exit, NULL);
     return thr;
 }
 
@@ -527,15 +548,25 @@ void running_thread_suspend(void) {
     //Disable interrupts and take the next thread off of ready list
     //If the current thread is not exited or waiting, put it on ready list
     int pie;
+    struct process * prev_proc = NULL; // switching from
+    struct process * next_proc = NULL; // switching to
+
     pie = disable_interrupts();
+
     if(TP->state == THREAD_SELF){
         tlinsert(&ready_list, TP);
         set_thread_state(TP, THREAD_READY);
     }
     struct thread * next = tlremove(&ready_list);
+    if(!next) {
+        restore_interrupts(pie);
+        return;
+    }
+    set_thread_state(next, THREAD_SELF);
+
     restore_interrupts(pie);
 
-    //MP 3.1: If the current thread was exited, release its locks
+    // if the current thread was exited, release its locks
     if(TP->state == THREAD_EXITED){
         while(TP->lock_list != NULL){
             TP->lock_list->claim_count = 1;
@@ -543,18 +574,23 @@ void running_thread_suspend(void) {
         }
     }
 
-    //Set next status to the running thread and switch to it
-    set_thread_state(next, THREAD_SELF);
 
     pie = enable_interrupts();
     
     struct thread * prev = _thread_swtch(next);
 
+    prev_proc = thread_process(prev->id);
+    next_proc = current_process();
+    if(prev_proc && next_proc && prev_proc->mtag != next_proc->mtag) {
+        switch_mspace(next_proc->mtag);
+    }
+
     restore_interrupts(pie);
 
     //If the previous thread was exited, free its stack
-    if(prev->state == THREAD_EXITED){
-        kfree(prev->stack_lowest);
+    if(prev && prev->state == THREAD_EXITED){
+        free_phys_page(prev->stack_lowest);
+        prev->stack_lowest = NULL;
     }
 
     return;
