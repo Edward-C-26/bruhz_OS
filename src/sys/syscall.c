@@ -183,9 +183,42 @@ int sysexit(void) {
 
 
 
-
+// Inputs:
+//      int fd: file descriptor containing io of elf executable to call process_exec on
+//      int argc: number of arguments passed to process
+//      char** argv: pointer to argument strings to process
+//
+// Outputs:
+//      int: returns possible error code of process_exec
+//
+// Description:
+//      Performs validity checks on fd and argv, removes io at fd from iotable
+//      Calls process exec on arguments passed into this function
+//
+// Side Effects:
+//      Calls process_exec and edits the iotable
+//
 int sysexec(int fd, int argc, char ** argv) {
-    return 0;
+    struct process * proc = current_process();
+    //Ensure that fd is valid and contains an io endpoint in the iotab
+    if (fd < 0 || fd >= PROCESS_IOMAX || proc->iotab[fd] == NULL) {
+        kprintf("sysexec: Error invalid fd");
+        return -EBADFD;
+    }
+    if(argc != 0 && argv == NULL){
+        kprintf("sysexec: bad argv");
+        return -EBADFD;
+    }
+
+    //Close io object in iotab before calling process_exec
+    struct io * exeio = proc->iotab[fd];
+    proc->iotab[fd] = 0;
+
+    //Call process_exec on the with the io endpoint and passed arguments as args
+    int result = process_exec(exeio, argc, argv);
+
+    //Return the result of process_exec
+    return result;
 }
 
 
@@ -339,7 +372,7 @@ int sysfsopen(int fd, const char * name) {
     if(fd == -1){
         //Loop through io table and find the first free spot
         for(int i = 0; i < PROCESS_IOMAX; i++){
-            if(!proc->iotab[fd]){
+            if(proc->iotab[i] == NULL){
                 fd = i;
                 break;
             }
