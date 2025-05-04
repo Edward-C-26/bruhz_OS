@@ -784,6 +784,10 @@ void lock_release(struct lock * lock){
 //             returns an error if not
 //Side Effects: None
 struct process * thread_process(int tid){
+    //Idle thread is not associated with process, return if tid = IDLE_TID
+    if(tid == IDLE_TID){
+        return NULL;
+    }
     //Get pointer to thread from thread table
     struct thread * target_thr = thrtab[tid];
 
@@ -805,6 +809,10 @@ struct process * thread_process(int tid){
 //             calls thread_process() to do so
 //Side Effects: None
 struct process * running_thread_process(void){
+    //Idle thread is not associated with process, return if tid = IDLE_TID
+    if(TP->id == IDLE_TID){
+        return NULL;
+    }
     //Call thread_process with tid = id of running thread
     struct process * out =  thread_process(TP->id);
 
@@ -821,6 +829,10 @@ struct process * running_thread_process(void){
 //             Checks if thread with tid exists and returns an error if not
 //Side Effects: Modifies the thread struct
 void thread_set_process(int tid, struct process * proc){
+    //Idle thread is not associated with process, return if tid = IDLE_TID
+    if(tid == IDLE_TID){
+        return;
+    }
     //Get pointer to thread from thread table
     struct thread * target_thr = thrtab[tid];
 
