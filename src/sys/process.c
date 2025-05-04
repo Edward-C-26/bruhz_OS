@@ -224,6 +224,9 @@ int process_fork(const struct trap_frame * tfr) {
     lock_init(&fork_lock);
     condition_init(&fork_done, "fork_sync");
 
+    //Allocate child process struct
+    child_proc = kmalloc(sizeof(struct process));
+
     // spawn child kernel thread
     child_tid = thread_spawn("child_fork", (void (*)(void))fork_func, (uint64_t)&fork_done, (uint64_t)tfr);
     if(child_tid < 0) {
@@ -260,11 +263,13 @@ int process_fork(const struct trap_frame * tfr) {
     // modify tfr wait for child
     struct trap_frame *modified_tfr = (struct trap_frame *)tfr;
     long original_a0 = modified_tfr->a0;
+    void* original_tp = modified_tfr->tp;
 
     lock_acquire(&fork_lock);
     modified_tfr->a0 = 0;
     condition_wait(&fork_done);
     modified_tfr->a0 = original_a0;
+    modified_tfr->tp = original_tp;
     lock_release(&fork_lock);
 
     return child_pid;
@@ -391,7 +396,7 @@ void fork_func(struct condition * done, struct trap_frame * tfr) {
     assert(tfr != NULL);
     
     assert(tfr->a0 == 0);
-
+    tfr->tp = child_thread;
     condition_broadcast(done);
 
     switch_mspace(child_proc->mtag);
