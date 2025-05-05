@@ -545,10 +545,10 @@ int ktfs_open(const char * name, struct io ** ioptr) {
     lock_release(&kf->lock);
 
     // kprintf("KTFS: Opened file '%s' (inode %u) -> fd slot %d.\n", name, kf->inode_num, file_slot_idx);
-    kprintf("DEBUG ktfs_open: raw_ktfs_io=%p, raw_refcnt=%d\n",
-        &kf->io, iorefcnt(&kf->io)); // Should print refcnt = 2
-    kprintf("DEBUG ktfs_open: seekable_io=%p, seekable_refcnt=%d\n",
-            *ioptr, iorefcnt(*ioptr)); // Should print refcnt = 1 (*ioptr should == seekable_io)
+    //kprintf("DEBUG ktfs_open: raw_ktfs_io=%p, raw_refcnt=%d\n",
+    //    &kf->io, iorefcnt(&kf->io)); // Should print refcnt = 2
+    //kprintf("DEBUG ktfs_open: seekable_io=%p, seekable_refcnt=%d\n",
+    //        *ioptr, iorefcnt(*ioptr)); // Should print refcnt = 1 (*ioptr should == seekable_io)
 return 0;
     return 0;
 }

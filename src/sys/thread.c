@@ -548,7 +548,7 @@ void running_thread_suspend(void) {
     //Disable interrupts and take the next thread off of ready list
     //If the current thread is not exited or waiting, put it on ready list
     int pie;
-    struct process * prev_proc = NULL; // switching from
+    //struct process * prev_proc = NULL; // switching from
     struct process * next_proc = NULL; // switching to
 
     pie = disable_interrupts();

@@ -34,11 +34,13 @@ void main(void) {
     //heap_init(_kimg_end, UMEM_START); 
     uart_attach((void*)UART0_MMIO_BASE, UART0_INTR_SRCNO+0);
     uart_attach((void*)UART1_MMIO_BASE, UART0_INTR_SRCNO+1);
+    uart_attach((void*)UART1_MMIO_BASE, UART0_INTR_SRCNO+2);
     rtc_attach((void*)RTC_MMIO_BASE);
     
     for (i = 0; i < 8; i++) {
         virtio_attach ((void*)VIRTIO0_MMIO_BASE + i*VIRTIO_MMIO_STEP, VIRTIO0_INTR_SRCNO + i);
     }
+    enable_interrupts();
 
     result = open_device("vioblk", 0, &blkio);
     result = 1;
@@ -55,25 +57,30 @@ void main(void) {
         panic("Failed to mount filesystem\n");
     }
 
+    /*
      result = open_device("uart", 1, &current_process()->iotab[2]);
      if (result < 0) {
          kprintf("Error: %d\n", result);
          panic("Failed to open UART\n");
      }
+     
 
      char PrintingString[] = "\n Asynchronous Grade: Passing \n";
      char *argv[2] = {0};
      argv[0] = PrintingString;
      argv[1] = NULL;
+     */
 
     
-    result = fsopen("stest.elf", &trekio);
+    result = fsopen("doubleT.elf", &trekio);
     if (result < 0 || trekio == NULL) {
         kprintf("Error: %d\n", result);
         panic("Failed to open syswait_test\n");
     }
 
+    
 
-    result = process_exec(trekio, 1, argv);
+
+    result = process_exec(trekio, 0, NULL);
     
 }
