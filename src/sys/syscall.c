@@ -419,7 +419,7 @@ int sysclose(int fd) {
     struct process *proc = current_process();
     //Ensure fd is valid and contains an io endpoint
     if (fd < 0 || fd >= PROCESS_IOMAX || proc->iotab[fd] == NULL) {
-        kprintf("sysclose: Error invalid fd");
+        kprintf("sysclose: Error invalid fd: %d\n", fd);
         return -EBADFD;
     }
 
@@ -718,13 +718,13 @@ int sysiodup(int oldfd, int newfd){
     struct process *proc = current_process();
     //Ensure that old fd is valid and return an error if not
     if (oldfd < 0 || oldfd >= PROCESS_IOMAX || proc->iotab[oldfd] == NULL) {
-        kprintf("sysiodup: Error bad or empty old fd");
+        kprintf("sysiodup: Error bad or empty old fd, %d\n", oldfd);
         return -EBADFD;
     }
 
     //Ensure that new fd is valid and return an error if not
     if (newfd < 0 || newfd >= PROCESS_IOMAX || proc->iotab[newfd] != NULL) {
-        kprintf("sysiodup: Error bad or full new fd");
+        kprintf("sysiodup: Error bad or full new fd, %d\n", newfd);
         return -EBADFD;
     }
 

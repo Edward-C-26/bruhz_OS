@@ -301,8 +301,9 @@ void process_exit(void) {
         }
     }
 
-    //Flush the cache
+    //Flush the cache, discard the active memory space
     int res = fsflush();
+    discard_active_mspace();
     sfence_vma();
     if(res < 0){
         kprintf("process_exit: Error with cache flush");

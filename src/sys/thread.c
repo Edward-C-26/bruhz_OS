@@ -576,12 +576,18 @@ void running_thread_suspend(void) {
 
 
     pie = enable_interrupts();
+
+    next_proc = thread_process(next->id);
+    if(next_proc && next_proc->mtag) {
+        switch_mspace(next_proc->mtag);
+    }
     
     struct thread * prev = _thread_swtch(next);
 
-    prev_proc = thread_process(prev->id);
+    assert(TP->state == THREAD_SELF);
+
     next_proc = current_process();
-    if(prev_proc && next_proc && prev_proc->mtag != next_proc->mtag) {
+    if( next_proc &&  next_proc->mtag) {
         switch_mspace(next_proc->mtag);
     }
 
