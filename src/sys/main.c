@@ -57,22 +57,8 @@ void main(void) {
         panic("Failed to mount filesystem\n");
     }
 
-    /*
-     result = open_device("uart", 1, &current_process()->iotab[2]);
-     if (result < 0) {
-         kprintf("Error: %d\n", result);
-         panic("Failed to open UART\n");
-     }
-     
-
-     char PrintingString[] = "\n Asynchronous Grade: Passing \n";
-     char *argv[2] = {0};
-     argv[0] = PrintingString;
-     argv[1] = NULL;
-     */
-
     
-    result = fsopen("doubleT.elf", &trekio);
+    result = fsopen("shell.elf", &trekio);
     if (result < 0 || trekio == NULL) {
         kprintf("Error: %d\n", result);
         panic("Failed to open syswait_test\n");
