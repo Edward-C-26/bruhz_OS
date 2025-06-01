@@ -49,7 +49,7 @@ wrapper.elf: $(ULIB_OBJS) bin/CP3Grading/Trek_wrapper.o | bin
 fib.elf: $(ULIB_OBJS) bin/CP3Grading/fib.o | bin
 	$(LD) -T $(ULIB_LD) -o bin/$@ $^
 
-trekfib.elf: $(ULIB_OBJS) bin/CP3Grading/trekfib.o | bin
+trekfibls.elf: $(ULIB_OBJS) bin/CP3Grading/trekfib.o | bin
 	$(LD) -T $(ULIB_LD) -o bin/$@ $^
 
 stest.elf: $(ULIB_OBJS) sysArg_test.o
