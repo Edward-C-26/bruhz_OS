@@ -37,9 +37,19 @@ ifeq ($(UMODE), 1)
 	CFLAGS += -DUMODE
 endif
 
+
 all: $(ALL_TARGETS)
 
 hello.elf: $(ULIB_OBJS) hello.o | bin
+	$(LD) -T $(ULIB_LD) -o bin/$@ $^
+
+wrapper.elf: $(ULIB_OBJS) bin/CP3Grading/Trek_wrapper.o | bin
+	$(LD) -T $(ULIB_LD) -o bin/$@ $^
+
+fib.elf: $(ULIB_OBJS) bin/CP3Grading/fib.o | bin
+	$(LD) -T $(ULIB_LD) -o bin/$@ $^
+
+trekfib.elf: $(ULIB_OBJS) bin/CP3Grading/trekfib.o | bin
 	$(LD) -T $(ULIB_LD) -o bin/$@ $^
 
 stest.elf: $(ULIB_OBJS) sysArg_test.o
