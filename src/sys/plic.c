@@ -26,6 +26,9 @@
 
 #define CTX(i,s) (2*(i)+(s))
 
+//debugging a plic initialization error at source 0
+#define PLIC_MMIO_BASE 0x0C000000L
+
 // INTERNAL TYPE DEFINITIONS
 // 
 
@@ -91,7 +94,6 @@ void plic_init(void) {
 	int i;
 
 	// Disable all sources by setting priority to 0
-
 	for (i = 0; i < PLIC_SRC_CNT; i++)
 		plic_set_source_priority(i, 0);
 	
@@ -193,7 +195,7 @@ static inline void plic_set_context_threshold(uint_fast32_t ctxno, uint_fast32_t
   return;
 }
 
-//Inputs: uint_fast32_t ctxno - context to claim the highest priority interrupt pending
+//Inputs: uint_fast32_t ctxno - context to claim the highest prior3ity interrupt pending
 //Ouptuts: uint_fast32_t - interrupt source ID of source laimed by the context
 //Description: Reads from the claim register for a context to claim the interrupt source
 //Side Effects: The interrupt source can't be claimed by other contexts when it has already been claimed
