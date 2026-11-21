@@ -1,4 +1,7 @@
-// process.h - User process
+/**
+ * @file process.h
+ * @brief User process
+ */
 //
 // Copyright (c) 2024-2025 University of Illinois
 // SPDX-License-identifier: NCSA

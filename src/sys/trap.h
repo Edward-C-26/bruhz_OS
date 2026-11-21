@@ -1,4 +1,7 @@
-// trap.h - Trap frame
+/**
+ * @file trap.h
+ * @brief Trap frame
+ */
 // 
 // Copyright (c) 2024-2025 University of Illinois
 // SPDX-License-identifier: NCSA

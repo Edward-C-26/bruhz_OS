@@ -1,4 +1,7 @@
-// plic.c - RISC-V PLIC
+/**
+ * @file plic.c
+ * @brief RISC-V PLIC
+ */
 //
 // Copyright (c) 2024-2025 University of Illinois
 // SPDX-License-identifier: NCSA
@@ -135,21 +138,29 @@ extern void plic_finish_interrupt(int irqno) {
 // INTERNAL FUNCTION DEFINITIONS
 //
 
-//Inputs: uint_fast32_t srcno - source number to have its priority set
-//	uint_fast32_t level - level to set the source's priority to
-//Ouptuts: None
-//Description: Writes the input level to the priority array at the index of the source number
-//Side Effects: Writes to the priority array for the PLIC
+/**
+ * Writes the input level to the priority array at the index of the source number
+ *
+ * @param srcno source number to have its priority set
+ * @param level level to set the source's priority to
+ *
+ * @note Side effects: Writes to the priority array for the PLIC
+ */
 static inline void plic_set_source_priority(uint_fast32_t srcno, uint_fast32_t level) {
   //Set priority array in plic_regs struct equal to level at srcno index
   PLIC.priority[srcno] = level;
   return;
 }
 
-//Inputs: uint_fast32_t srcno - source number to have its pending bit returned
-//Ouptuts: Integer representing the value of the source's priority bit
-//Description: Reads the pending bit for the source drom the pending array and returns it
-//Side Effects: Reads from the pending array for the PLIC
+/**
+ * Reads the pending bit for the source drom the pending array and returns it
+ *
+ * @param srcno source number to have its pending bit returned
+ *
+ * @return Integer representing the value of the source's priority bit
+ *
+ * @note Side effects: Reads from the pending array for the PLIC
+ */
 static inline int plic_source_pending(uint_fast32_t srcno) {
   //Select the line and bit of the source pending bit and return their bitwise and
   uint32_t line = PLIC.pending[srcno/32];
@@ -158,11 +169,14 @@ static inline int plic_source_pending(uint_fast32_t srcno) {
   return (line & select);
 }
 
-//Inputs: uint_fast32_t ctxno - context that source must be enabled for
-//	uint_fast32_t srcno - source number to have its priority set
-//Ouptuts: None
-//Description: Sets the bit in the enable array corresponding to srno for ctxno
-//Side Effects: Writes to the enable array for the PLIC
+/**
+ * Sets the bit in the enable array corresponding to srno for ctxno
+ *
+ * @param ctxno context that source must be enabled for
+ * @param srcno source number to have its priority set
+ *
+ * @note Side effects: Writes to the enable array for the PLIC
+ */
 static inline void plic_enable_source_for_context(uint_fast32_t ctxno, uint_fast32_t srcno) {
   //Set the enable bit for the source number and context number using a mask and bitwise OR
   uint32_t set = 1;
@@ -171,11 +185,14 @@ static inline void plic_enable_source_for_context(uint_fast32_t ctxno, uint_fast
   return;
 }
 
-//Inputs: uint_fast32_t ctxno - context that source must be disabled for
-//	uint_fast32_t srcno - source number to have its priority cleared
-//Ouptuts: None
-//Description: Clears the bit in the enable array corresponding to srno for ctxno
-//Side Effects: Writes to the enable array for the PLIC
+/**
+ * Clears the bit in the enable array corresponding to srno for ctxno
+ *
+ * @param ctxno context that source must be disabled for
+ * @param srcno source number to have its priority cleared
+ *
+ * @note Side effects: Writes to the enable array for the PLIC
+ */
 static inline void plic_disable_source_for_context(uint_fast32_t ctxno, uint_fast32_t srcid) {
   //Clear the enable bit for the source number and context number using an inverted mask and bitwise AND
   uint32_t set = 1;
@@ -184,42 +201,56 @@ static inline void plic_disable_source_for_context(uint_fast32_t ctxno, uint_fas
   return;
 }
 
-//Inputs: uint_fast32_t ctxno - context to have priority level set
-//	uint_fast32_t level - level that context's threshold will be set to
-//Ouptuts: None
-//Description: Sets the threshold value in the PLIC threshold table for the context
-//Side Effects: Writes to the context threshold array for the PLIC
+/**
+ * Sets the threshold value in the PLIC threshold table for the context
+ *
+ * @param ctxno context to have priority level set
+ * @param level level that context's threshold will be set to
+ *
+ * @note Side effects: Writes to the context threshold array for the PLIC
+ */
 static inline void plic_set_context_threshold(uint_fast32_t ctxno, uint_fast32_t level) {
   //Set the threshold for the context number provided to the level provided
   PLIC.ctx[ctxno].threshold = level;
   return;
 }
 
-//Inputs: uint_fast32_t ctxno - context to claim the highest prior3ity interrupt pending
-//Ouptuts: uint_fast32_t - interrupt source ID of source laimed by the context
-//Description: Reads from the claim register for a context to claim the interrupt source
-//Side Effects: The interrupt source can't be claimed by other contexts when it has already been claimed
+/**
+ * Reads from the claim register for a context to claim the interrupt source
+ *
+ * @param ctxno context to claim the highest prior3ity interrupt pending
+ *
+ * @return uint_fast32_t - interrupt source ID of source laimed by the context
+ *
+ * @note Side effects: The interrupt source can't be claimed by other contexts when it has already been claimed
+ */
 static inline uint_fast32_t plic_claim_context_interrupt(uint_fast32_t ctxno) {
   //Read from the PLIC context claim register and return the ID of the highest-priority pending interrupt
   uint32_t interupt = PLIC.ctx[ctxno].claim;
   return interupt;
 }
 
-//Inputs: uint_fast32_t ctxno - context is signaling completion of interupt claim
-//	uint_fast32_t srcno - source number that was claimed by context
-//Ouptuts: None
-//Description: Writes the interrupt source to the claim register to signal interrupt claim completion
-//Side Effects: PLIC will treat interrupts from the device as new interrupt requests after
+/**
+ * Writes the interrupt source to the claim register to signal interrupt claim completion
+ *
+ * @param ctxno context is signaling completion of interupt claim
+ * @param srcno source number that was claimed by context
+ *
+ * @note Side effects: PLIC will treat interrupts from the device as new interrupt requests after
+ */
 static inline void plic_complete_context_interrupt(uint_fast32_t ctxno, uint_fast32_t srcno) {
   //Write source number to claim register to indicate completion
   PLIC.ctx[ctxno].claim = srcno;
   return;
 }
 
-//Inputs: uint_fast32_t ctxno - context number that will have all sources enabled
-//Ouptuts: None
-//Description: Sets all source bits for the context in the PLIC enable table to 1
-//Side Effects: Writes to the enable array for the PLIC
+/**
+ * Sets all source bits for the context in the PLIC enable table to 1
+ *
+ * @param ctxno context number that will have all sources enabled
+ *
+ * @note Side effects: Writes to the enable array for the PLIC
+ */
 static void plic_enable_all_sources_for_context(uint_fast32_t ctxno) {
   //Loops through the enable words covering all sources for the context and sets them to 1
   for (int j = 0; j < (PLIC_SRC_CNT+31)/32; j++){
@@ -229,10 +260,13 @@ static void plic_enable_all_sources_for_context(uint_fast32_t ctxno) {
     
 }
 
-//Inputs: uint_fast32_t ctxno - context number that will have all sources disabled
-//Ouptuts: None
-//Description: Sets all source bits for the context in the PLIC enable table to 0
-//Side Effects: Writes to the enable array for the PLIC
+/**
+ * Sets all source bits for the context in the PLIC enable table to 0
+ *
+ * @param ctxno context number that will have all sources disabled
+ *
+ * @note Side effects: Writes to the enable array for the PLIC
+ */
 static void plic_disable_all_sources_for_context(uint_fast32_t ctxno) {
   //Loops through the enable words covering all sources for the context and sets them to 0
   for (int j = 0; j < (PLIC_SRC_CNT+31)/32; j++){

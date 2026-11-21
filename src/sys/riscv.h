@@ -1,4 +1,7 @@
-// riscv.h - RISC-V CSRs and MIE bit control
+/**
+ * @file riscv.h
+ * @brief RISC-V CSRs and MIE bit control
+ */
 //
 // Copyright (c) 2024-2025 University of Illinois
 // SPDX-License-identifier: NCSA

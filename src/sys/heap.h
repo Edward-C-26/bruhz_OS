@@ -1,4 +1,7 @@
-// heap.h - Heap memory allocator
+/**
+ * @file heap.h
+ * @brief Heap memory allocator
+ */
 //
 // Copyright (c) 2024-2025 University of Illinois
 // SPDX-License-identifier: NCSA

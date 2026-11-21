@@ -1,4 +1,7 @@
-// ktfs.c - KTFS implementation
+/**
+ * @file ktfs.c
+ * @brief KTFS implementation
+ */
 //
 // Copyright (c) 2024-2025 University of Illinois
 // SPDX-License-identifier: NCSA
@@ -128,20 +131,18 @@ int fsdelete(const char* name)
 // EXPORTED FUNCTION DEFINITIONS
 //
 
-// Inputs:
-//      struct io * io: Pointer to the I/O endpoint for the backing block device.
-//
-// Outputs:
-//      int: 0 on successful mount.
-//           Negative error code on failure (-EBUSY, -EINVAL, -EMFILE, -EIO).
-//
-// Description:
-//      Initializes KTFS filesystem driver. Creates a cache for the backing io device, reads and
-//      validates the superblock, and prepares global state (locks, file table).
-//      Makes the filesystem ready for operations like ktfs_open.
-//
-// Side Effects:
-//      Sets mounted flag, populates ktfs_sb, initializes the cache, initializes ktfs global lock, kprints with errors
+/**
+ * Initializes KTFS filesystem driver. Creates a cache for the backing io device, reads and
+ * validates the superblock, and prepares global state (locks, file table).
+ * Makes the filesystem ready for operations like ktfs_open.
+ *
+ * @param io Pointer to the I/O endpoint for the backing block device.
+ *
+ * @return int: 0 on successful mount.
+ *         Negative error code on failure (-EBUSY, -EINVAL, -EMFILE, -EIO).
+ *
+ * @note Side effects: Sets mounted flag, populates ktfs_sb, initializes the cache, initializes ktfs global lock, kprints with errors
+ */
 int ktfs_mount(struct io * io)
 {
     int result = 0;
@@ -256,17 +257,13 @@ cleanup_mount:
     return result;
 }
 
-//  Inputs: 
-//      None
-//
-//  Outputs:
-//      int: Free file slot index, -1 if not free slots
-//  
-//  Description:
-//      When called, finds among open files the lowest index flagged not in use
-//
-//  Side Effects:
-//      Marks returned index as in use
+/**
+ * When called, finds among open files the lowest index flagged not in use
+ *
+ * @return int: Free file slot index, -1 if not free slots
+ *
+ * @note Side effects: Marks returned index as in use
+ */
 static int ktfs_find_free_file_slot() {
     for (int i = 0; i < KTFS_MAX_OPEN_FILES; ++i) {
         // check the flag without acquiring the individual file lock
@@ -279,20 +276,17 @@ static int ktfs_find_free_file_slot() {
     return -1; // no free slots
 }
 
-//  Inputs:
-//      uint16_t inode_num: inode index
-//      struct ktfs_inode *inode_out: buffer for data to be put into
-//
-//  Outputs:
-//      int: 0 on success, error code otherwise
-//  
-//  Description:
-//      Given the inode number, calculates disk block and proper offset
-//      to the inode and read into given buffer
-//
-//  Side Effects:
-//      Calls cache_get_block, creates inode pointer and performs memcpy, calls cache_release_block
-//  
+/**
+ * Given the inode number, calculates disk block and proper offset
+ * to the inode and read into given buffer
+ *
+ * @param inode_num inode index
+ * @param inode_out buffer for data to be put into
+ *
+ * @return int: 0 on success, error code otherwise
+ *
+ * @note Side effects: Calls cache_get_block, creates inode pointer and performs memcpy, calls cache_release_block
+ */
 static int ktfs_read_inode(uint16_t inode_num, struct ktfs_inode *inode_out) {
     // validate parameters
     if (inode_out == NULL) return -EINVAL;
@@ -336,23 +330,21 @@ static int ktfs_read_inode(uint16_t inode_num, struct ktfs_inode *inode_out) {
     return 0;
 }
 
-//  Inputs:
-//      const char *name: Name of file to search for
-//      uint16_t *inode_num_out: Pointer for inode number to be stored in
-//
-//  Outputs:
-//      int: 0 on success, error code on otherwise
-//
-//  Description:
-//      Acts as a directory lookup. Reads the root directory's data blocks
-//      and scans the directory entries. This is done by reading root directory,
-//      using the block pointer inside to locate and read actual directory data
-//      block (via cache). It scans dentries within the block, comparing against 
-//      the name parameter, and returns the inode number when found.
-//  
-//  Side Effects:
-//      Calls ktfs_get_data_block_num, calls cache_get_block, calls cache_release_block,
-//      modifies inode_num_out
+/**
+ * Acts as a directory lookup. Reads the root directory's data blocks
+ * and scans the directory entries. This is done by reading root directory,
+ * using the block pointer inside to locate and read actual directory data
+ * block (via cache). It scans dentries within the block, comparing against
+ * the name parameter, and returns the inode number when found.
+ *
+ * @param name Name of file to search for
+ * @param inode_num_out Pointer for inode number to be stored in
+ *
+ * @return int: 0 on success, error code on otherwise
+ *
+ * @note Side effects: Calls ktfs_get_data_block_num, calls cache_get_block, calls cache_release_block,
+ *       modifies inode_num_out
+ */
 static int ktfs_find_inode_by_name(const char *name, uint16_t *inode_num_out) {
     //  validate parameters
     if (!name || !inode_num_out || *name == '\0') {
@@ -442,23 +434,21 @@ static int ktfs_find_inode_by_name(const char *name, uint16_t *inode_num_out) {
     return -ENOENT; // file not found
 }
 
-//  Inputs:
-//      const char * name: Path/filename to open. (KTFS only supports names in the root directory).
-//      struct io ** ioptr: Pointer to store resulting file I/O endpoint
-//
-//  Outputs:
-//      int: 0 on success, error code on failure
-//
-//  Description:
-//      Opens an existing file given a name. Finds the file inode number through
-//      root directory, allocating a ktfs_file struct, wraps internal I/O with create_seekable_io
-//      and returns seekable handle with ioptr.
-//
-// Side Effects:
-//      Calls ktfs_find_inode_by_name, calls ktfs_find_free_file_slot, calls ktfs_read_inode,
-//      accesses ktfs_open_files, holds and releases file lock, holds and releases 
-//      global file system lock, reads root directory block and target file's inode block 
-//      (via cache), populates ktfs_file struct, modifies value pointed to by ioptr
+/**
+ * Opens an existing file given a name. Finds the file inode number through
+ * root directory, allocating a ktfs_file struct, wraps internal I/O with create_seekable_io
+ * and returns seekable handle with ioptr.
+ *
+ * @param name Path/filename to open. (KTFS only supports names in the root directory).
+ * @param ioptr Pointer to store resulting file I/O endpoint
+ *
+ * @return int: 0 on success, error code on failure
+ *
+ * @note Side effects: Calls ktfs_find_inode_by_name, calls ktfs_find_free_file_slot, calls ktfs_read_inode,
+ *       accesses ktfs_open_files, holds and releases file lock, holds and releases
+ *       global file system lock, reads root directory block and target file's inode block
+ *       (via cache), populates ktfs_file struct, modifies value pointed to by ioptr
+ */
 int ktfs_open(const char * name, struct io ** ioptr) {
     int result = 0;
     uint16_t target_inode_num = 0;
@@ -562,20 +552,19 @@ return 0;
     return 0;
 }
 
-//  Inputs:
-//      struct ktfs_inode *inode: Pointer to inode structure in memory for file
-//      uint32_t file_block_idx: Block index within file
-//      uint32_t *disk_block_num_out: Pointer where physical disk block number goes,
-//                                    0 if block not allocated
-//  Outputs:
-//      int: 0 on success, error code otherwise
-//
-//  Description:
-//      Does diret, single indirect, and double indirect block lookup with provided inode 
-//      struct and uses the cache to read indirect blocks.
-//
-//  Side Effects:
-//      Calls cache_get_block and cache_release_block, modifies value pointed to by disk_block_num_out
+/**
+ * Does diret, single indirect, and double indirect block lookup with provided inode
+ * struct and uses the cache to read indirect blocks.
+ *
+ * @param inode Pointer to inode structure in memory for file
+ * @param file_block_idx Block index within file
+ * @param disk_block_num_out Pointer where physical disk block number goes,
+ *        0 if block not allocated
+ *
+ * @return int: 0 on success, error code otherwise
+ *
+ * @note Side effects: Calls cache_get_block and cache_release_block, modifies value pointed to by disk_block_num_out
+ */
 static int ktfs_get_data_block_num(struct ktfs_inode *inode, uint32_t file_block_idx, uint32_t *disk_block_num_out) {
     int result = 0;
     void *block_ptr = NULL;
@@ -716,27 +705,25 @@ static int ktfs_get_data_block_num(struct ktfs_inode *inode, uint32_t file_block
     return -EINVAL;
 }
 
-// Inputs:
-//      struct ktfs_inode *inode: Pointer to inode structure to modify
-//      uint16_t inode_num: Inode number (block number)
-//      uint32_t file_block_idx: Block index in file
-//      uint32_t new_data_block_abs: Absolute physical block number to point to.
-//
-// Outputs:
-//      int: 0 on success, error code otherwise
-//
-// Description:
-//      Updates the pointer mechanism (direct, indirect, dindirect) within the inode
-//      structure (and potentially on disk) to associate file_block_idx with given 
-//      absolute physical block number new_data_block_abs.
-//      Allocates and zeroes intermediate indirect/dindirect blocks if they don't
-//      exist and are needed to store new pointer. Converts absolute block number
-//      to relative before storing. Handles clearing pointers if new_data_block_abs is 0.
-//
-// Side Effects:
-//      Modifies pased in inode struct, may allocate blocks (updates bitmap via
-//      ktfs_find_free_block), read/write inode/indirect/dindirect blocks via cache,
-//      potentially calls ktfs_write_inode, calls cache_get_block and cache_release_block
+/**
+ * Updates the pointer mechanism (direct, indirect, dindirect) within the inode
+ * structure (and potentially on disk) to associate file_block_idx with given
+ * absolute physical block number new_data_block_abs.
+ * Allocates and zeroes intermediate indirect/dindirect blocks if they don't
+ * exist and are needed to store new pointer. Converts absolute block number
+ * to relative before storing. Handles clearing pointers if new_data_block_abs is 0.
+ *
+ * @param inode Pointer to inode structure to modify
+ * @param inode_num Inode number (block number)
+ * @param file_block_idx Block index in file
+ * @param new_data_block_abs Absolute physical block number to point to.
+ *
+ * @return int: 0 on success, error code otherwise
+ *
+ * @note Side effects: Modifies pased in inode struct, may allocate blocks (updates bitmap via
+ *       ktfs_find_free_block), read/write inode/indirect/dindirect blocks via cache,
+ *       potentially calls ktfs_write_inode, calls cache_get_block and cache_release_block
+ */
 static int ktfs_set_data_block_num(struct ktfs_inode *inode, uint16_t inode_num, uint32_t file_block_idx, uint32_t new_data_block_abs) {
     int result = 0;
     void *block_ptr = NULL;
@@ -939,18 +926,14 @@ static int ktfs_set_data_block_num(struct ktfs_inode *inode, uint16_t inode_num,
     return -EINVAL;
 }
 
-// Inputs:
-//      struct io *io: Pointer to the I/O endpoint structure being closed
-//
-// Outputs:
-//      None
-//
-// Description:
-//      Releases resources associated with an open KTFS file instance by
-//      marking the corresponding slot in ktfs_open_files array as free
-//
-// Side Effects:
-//      modifies ktfs_open_files flag, acquires and releases the ktfs_global_lock
+/**
+ * Releases resources associated with an open KTFS file instance by
+ * marking the corresponding slot in ktfs_open_files array as free
+ *
+ * @param io Pointer to the I/O endpoint structure being closed
+ *
+ * @note Side effects: modifies ktfs_open_files flag, acquires and releases the ktfs_global_lock
+ */
 void ktfs_close(struct io* io)
 {
     // parameter validation
@@ -988,25 +971,23 @@ void ktfs_close(struct io* io)
     lock_release(&ktfs_global_lock);
 }
 
-// Inputs:
-//      struct io *io: The file's I/O endpoint (within a ktfs_file struct).
-//      unsigned long long pos: Byte offset within the file to start reading from.
-//      void * buf: Buffer provided by the caller to store the read data.
-//      long len: Maximum number of bytes to read into the buffer.
-//
-// Outputs:
-//      long: The number of bytes actually read, error code if failure occurs.
-//
-// Description:
-//      Reads up to len bytes from the given file. Starts at byte offset of pos
-//      and copies the data into buf. The function doesn't update pos. The number
-//      of bytes written can be less than len if end of file is reached or if
-//      there is a unallocated block "hole" in the file.
-//
-// Side Effects:
-//      Acquires and releases file specific lock, calls ktfs_get_data_block_num, 
-//      calls cache_get_block and cache_release_block, reads data from cache,
-//      modifies value pointed to by buf.
+/**
+ * Reads up to len bytes from the given file. Starts at byte offset of pos
+ * and copies the data into buf. The function doesn't update pos. The number
+ * of bytes written can be less than len if end of file is reached or if
+ * there is a unallocated block "hole" in the file.
+ *
+ * @param io The file's I/O endpoint (within a ktfs_file struct).
+ * @param pos Byte offset within the file to start reading from.
+ * @param buf Buffer provided by the caller to store the read data.
+ * @param len Maximum number of bytes to read into the buffer.
+ *
+ * @return long: The number of bytes actually read, error code if failure occurs.
+ *
+ * @note Side effects: Acquires and releases file specific lock, calls ktfs_get_data_block_num,
+ *       calls cache_get_block and cache_release_block, reads data from cache,
+ *       modifies value pointed to by buf.
+ */
 long ktfs_readat(struct io* io, unsigned long long pos, void * buf, long len)
 {
     // validate inputs
@@ -1134,23 +1115,21 @@ long ktfs_readat(struct io* io, unsigned long long pos, void * buf, long len)
     return total_bytes_read;
 }
 
-// Inputs:
-//      struct io* io: The file's I/O endpoint (within a ktfs_file struct).
-//      unsigned long long pos: Byte offset in the file
-//      const void * buf: buffer pointer that contains data to write to file
-//      long len: Max number of bytes to write from buffer
-//
-// Outputs:
-//      long: The number of bytes actually written, error code if failure occurs.
-//
-// Description:
-//      Write up to len bytes from the buffer to the file represented by the io parameter,
-//      this starts at pos. The function doesn't update kf->pos and doesn't increase file size.
-//      Writes are truncated to the end of file bound.
-//
-// Side Effects:
-//      Acquires and releases file specific lock, calls ktfs_get_data_block_num, calls
-//      cache_get_block and cache_release_block, modifies blocks in the cache and marks them dirty.
+/**
+ * Write up to len bytes from the buffer to the file represented by the io parameter,
+ * this starts at pos. The function doesn't update kf->pos and doesn't increase file size.
+ * Writes are truncated to the end of file bound.
+ *
+ * @param io The file's I/O endpoint (within a ktfs_file struct).
+ * @param pos Byte offset in the file
+ * @param buf buffer pointer that contains data to write to file
+ * @param len Max number of bytes to write from buffer
+ *
+ * @return long: The number of bytes actually written, error code if failure occurs.
+ *
+ * @note Side effects: Acquires and releases file specific lock, calls ktfs_get_data_block_num, calls
+ *       cache_get_block and cache_release_block, modifies blocks in the cache and marks them dirty.
+ */
 long ktfs_writeat(struct io* io, unsigned long long pos, const void * buf, long len) {
     // validate parameters
     if (io == NULL || buf == NULL) {
@@ -1270,19 +1249,17 @@ long ktfs_writeat(struct io* io, unsigned long long pos, const void * buf, long 
     return total_bytes_written; // either returns bytes written or error code (negative)
 }
 
-// Inputs: 
-//      uint16_t inode_num: Index number of inode to write
-//      struct ktfs_inode *inode_data: Pointer to inode struct containing data to write
-//
-// Outputs:
-//      int: 0 on success, error code on failure
-//
-// Description:
-//      Writes provided inode data to inode table on disk through the block cache
-//
-// Side Effects:
-//      Calls cache_get_block and cache_release_block, reads inode table block containing 
-//      target inode and modifies it, may mark block as dirty
+/**
+ * Writes provided inode data to inode table on disk through the block cache
+ *
+ * @param inode_num Index number of inode to write
+ * @param inode_data Pointer to inode struct containing data to write
+ *
+ * @return int: 0 on success, error code on failure
+ *
+ * @note Side effects: Calls cache_get_block and cache_release_block, reads inode table block containing
+ *       target inode and modifies it, may mark block as dirty
+ */
 static int ktfs_write_inode(uint16_t inode_num, struct ktfs_inode *inode_data) {
     // validate parameters
     if(inode_data == NULL) return -EINVAL;
@@ -1327,23 +1304,21 @@ static int ktfs_write_inode(uint16_t inode_num, struct ktfs_inode *inode_data) {
 }
 
 
-// Inputs:
-//      struct io *io: Pointer to I/O endpoint (within a ktfs_file struct).
-//      int cmd: Command code
-//      void *arg: Argument pointer / buffer
-//
-// Outputs:
-//      int: Command-specific return value. 0 for success on GET/SET operations,
-//           block size for GETBLKSZ, negative error code on failure.
-//
-// Description:
-//      Performs control operations on an open KTFS file. Supports getting/setting
-//      file position, getting file size, and getting the
-//      logical block size (1 for byte-addressable files).
-//
-// Side Effects:
-//      Can read or modify pos within `ktfs_file` struct, 
-//      acquires and releases the file-specific lock.
+/**
+ * Performs control operations on an open KTFS file. Supports getting/setting
+ * file position, getting file size, and getting the
+ * logical block size (1 for byte-addressable files).
+ *
+ * @param io Pointer to I/O endpoint (within a ktfs_file struct).
+ * @param cmd Command code
+ * @param arg Argument pointer / buffer
+ *
+ * @return int: Command-specific return value. 0 for success on GET/SET operations,
+ *         block size for GETBLKSZ, negative error code on failure.
+ *
+ * @note Side effects: Can read or modify pos within `ktfs_file` struct,
+ *       acquires and releases the file-specific lock.
+ */
 int ktfs_cntl(struct io *io, int cmd, void *arg) {
     int result = -ENOTSUP; // default to not supported
 
@@ -1510,18 +1485,16 @@ int ktfs_cntl(struct io *io, int cmd, void *arg) {
     return result;
 }
 
-// Inputs:
-//      uint16_t inode_num: inode number to modify
-//      int used: 1 to mark as used, 0 for free
-//
-// Outputs:
-//      int: 0 on success, error code otherwise
-//
-// Description:
-//      Sets allocation status of an inode by modifying flag
-//
-// Side Effects:
-//      Reads inode block, modifies flag, writes inode block, may marks block as dirty
+/**
+ * Sets allocation status of an inode by modifying flag
+ *
+ * @param inode_num inode number to modify
+ * @param used 1 to mark as used, 0 for free
+ *
+ * @return int: 0 on success, error code otherwise
+ *
+ * @note Side effects: Reads inode block, modifies flag, writes inode block, may marks block as dirty
+ */
 static int ktfs_set_inode_status(uint16_t inode_num, int used) {
     struct ktfs_inode temp_inode;
     int result;
@@ -1553,19 +1526,15 @@ static int ktfs_set_inode_status(uint16_t inode_num, int used) {
     return 0;
 }
 
-// Inputs:
-//      None
-//
-// Outputs:
-//      int: 0 on success, error code otherwise
-//
-// Description:
-//      Scans every entry in the root directory and sets KTFS_INODE_FLAG_IN_USE
-//      on the inode it references. Called at mount so that ktfs_find_free_inode
-//      never hands out an inode that already belongs to a file.
-//
-// Side Effects:
-//      Reads root directory blocks via cache, may write inode blocks
+/**
+ * Scans every entry in the root directory and sets KTFS_INODE_FLAG_IN_USE
+ * on the inode it references. Called at mount so that ktfs_find_free_inode
+ * never hands out an inode that already belongs to a file.
+ *
+ * @return int: 0 on success, error code otherwise
+ *
+ * @note Side effects: Reads root directory blocks via cache, may write inode blocks
+ */
 static int ktfs_mark_dir_inodes_used(void) {
     struct ktfs_inode root_inode;
     uint16_t found[KTFS_BLKSZ / sizeof(struct ktfs_dir_entry)];
@@ -1611,17 +1580,15 @@ static int ktfs_mark_dir_inodes_used(void) {
     return 0;
 }
 
-// Inputs:
-//      uint16_t *inode_num_out: Pointer to store found free inode number
-//
-// Outputs:
-//      int: 0 on success, error code otherwise
-//
-// Description:
-//      Finds first free inode number by checking KTFS_INODE_FLAG_IN_USE
-//
-// Side Effects:
-//      Reads inode struct via cache
+/**
+ * Finds first free inode number by checking KTFS_INODE_FLAG_IN_USE
+ *
+ * @param inode_num_out Pointer to store found free inode number
+ *
+ * @return int: 0 on success, error code otherwise
+ *
+ * @note Side effects: Reads inode struct via cache
+ */
 static int ktfs_find_free_inode(uint16_t *inode_num_out) {
     struct ktfs_inode temp_inode;
     int result;
@@ -1649,21 +1616,19 @@ static int ktfs_find_free_inode(uint16_t *inode_num_out) {
     return -ENOINODEBLKS;
 }
 
-// Inputs:
-//      const char *name: The name of the file to create. (Must not contain '/', be NULL or empty, 
-//                          or have length exceeding KTFS_MAX_FILENAME_LEN
-//
-// Outputs:
-//      int: 0 on success, error code otherwise
-//
-// Description:
-//      Creates a new, empty file in the root directory. Finds and allocates free inode,
-//      initializes and write inode struct, allocates root directory data block when needed,
-//      writes new dentry, updates root directory inode size.
-//
-// Side Effects:
-//      Modifies inode bitmap, modifies root directory, modifies inode table, marks cache blocks dirty,
-//      acquires and releases global lock, can flush the cache
+/**
+ * Creates a new, empty file in the root directory. Finds and allocates free inode,
+ * initializes and write inode struct, allocates root directory data block when needed,
+ * writes new dentry, updates root directory inode size.
+ *
+ * @param name The name of the file to create. (Must not contain '/', be NULL or empty,
+ *        or have length exceeding KTFS_MAX_FILENAME_LEN
+ *
+ * @return int: 0 on success, error code otherwise
+ *
+ * @note Side effects: Modifies inode bitmap, modifies root directory, modifies inode table, marks cache blocks dirty,
+ *       acquires and releases global lock, can flush the cache
+ */
 int ktfs_create(const char *name) {
     int result = 0;
     uint16_t existing_inode_num = 0;
@@ -1874,20 +1839,18 @@ int ktfs_create(const char *name) {
     return 0;
 }
 
-// Inputs:
-//      const char *name: File name
-//
-// Outputs:
-//      int: 0 on success, error code otherwise
-//
-// Description:
-//      Finds file by name, closes all open instances, frees associated data and ptr blocks,
-//      clears and frees inode, removes dentry from root directory, flushes the change to disk.
-//
-// Side Effects:
-//      Modifies inode table, modifies data bitmap and inode bitmap, 
-//      modifies root directory data block, modifies root inode, closes open file descriptor for 
-//      specified file, acquires and releases global lock, flushes cache.
+/**
+ * Finds file by name, closes all open instances, frees associated data and ptr blocks,
+ * clears and frees inode, removes dentry from root directory, flushes the change to disk.
+ *
+ * @param name File name
+ *
+ * @return int: 0 on success, error code otherwise
+ *
+ * @note Side effects: Modifies inode table, modifies data bitmap and inode bitmap,
+ *       modifies root directory data block, modifies root inode, closes open file descriptor for
+ *       specified file, acquires and releases global lock, flushes cache.
+ */
 int ktfs_delete(const char * name) {
     int result = 0;
     uint16_t inode_num = 0; // inode num of file
@@ -2066,19 +2029,17 @@ int ktfs_delete(const char * name) {
     return 0;
 }
 
-// Inputs:
-//      uint8_t *bitmap_data: Ptr to raw byte data of one bitmap block
-//      uint32_t bit_index: bit index
-//      int set_to_one: bit value desired
-//
-// Outputs:
-//      int: 1 if bit modified, 0 if not modified
-// 
-// Description:
-//      Modifies a bit in a given bitmap block to the specified value.
-//
-// Side Effects:
-//      Potentially modifies a bit in a single bitmap block
+/**
+ * Modifies a bit in a given bitmap block to the specified value.
+ *
+ * @param bitmap_data Ptr to raw byte data of one bitmap block
+ * @param bit_index bit index
+ * @param set_to_one bit value desired
+ *
+ * @return int: 1 if bit modified, 0 if not modified
+ *
+ * @note Side effects: Potentially modifies a bit in a single bitmap block
+ */
 static int modify_bitmap_bit(uint8_t *bitmap_data, uint32_t bit_index, int set_to_one) {
     uint32_t byte_index = bit_index/8;
     uint8_t bit_mask = 1 << (bit_index %8);
@@ -2099,20 +2060,18 @@ static int modify_bitmap_bit(uint8_t *bitmap_data, uint32_t bit_index, int set_t
     }
 }
 
-// Input:
-//      uint16_t inode_num: Inode number for error messages
-//      const struct ktfs_inode *inode: Pointer to inode struct to have blocks freed
-//
-// Outputs:
-//      int: 0 on success, error code otherwise
-//
-// Description:
-//      Frees all data blocks and intermediate pointer blocks associated with an inode
-//
-// Side Effects:
-//      Reads indirect and double indirect blocks with cache, calls ktfs_set_block_status()
-//      to modify bitmap for data and pointer data blocks, calls cache_get_block() and 
-//      cache_release_block()
+/**
+ * Frees all data blocks and intermediate pointer blocks associated with an inode
+ *
+ * @param inode_num Inode number for error messages
+ * @param inode Pointer to inode struct to have blocks freed
+ *
+ * @return int: 0 on success, error code otherwise
+ *
+ * @note Side effects: Reads indirect and double indirect blocks with cache, calls ktfs_set_block_status()
+ *       to modify bitmap for data and pointer data blocks, calls cache_get_block() and
+ *       cache_release_block()
+ */
 static int ktfs_free_inode_blocks(uint16_t inode_num, const struct ktfs_inode *inode) {
     int result = 0;
     int final_result = 0;
@@ -2235,21 +2194,20 @@ static int ktfs_free_inode_blocks(uint16_t inode_num, const struct ktfs_inode *i
     return final_result;
 }
 
-// Inputs:
-//      uint32_t block_num: Absolute disk block number to modify
-//      int used: 1 for block mark as used, 0 for free
-//      
-// Outputs:
-//      int: 0 for success, error code otherwise
-//
-// Description:
-//      Updates status of specific block in bitmap by modifying correct bit. 
-//      Reads and modifies relevant bitmap block via cache.
-//
-// Side Effects
-//      Calls cache_get_block and cache_release_block, calls modify_bitmap_bit,
-//      reads and potentially modifies a bitmap block in cache,
-//      can mark a block as dirty
+/**
+ * Updates status of specific block in bitmap by modifying correct bit.
+ * Reads and modifies relevant bitmap block via cache.
+ *
+ * Side Effects
+ * Calls cache_get_block and cache_release_block, calls modify_bitmap_bit,
+ * reads and potentially modifies a bitmap block in cache,
+ * can mark a block as dirty
+ *
+ * @param block_num Absolute disk block number to modify
+ * @param used 1 for block mark as used, 0 for free
+ *
+ * @return int: 0 for success, error code otherwise
+ */
 static int ktfs_set_block_status(uint32_t block_num, int used) {
     // validate parameters
     if(block_num >= ktfs_sb.block_count) {
@@ -2288,18 +2246,14 @@ static int ktfs_set_block_status(uint32_t block_num, int used) {
     return 0;
 }
 
-// Inputs:
-//      const uint8_t *bitmap_data: Bitmap block that we search through
-//      uint32_t block_size_bytes: Size of block
-//
-// Outputs:
-//      int: bit index of 0 in bitmap block, -1 if none are found in the given block
-//
-// Description:
-//      Returns the index of the first 0 in the given bitmap block.
-//
-// Side Effects:
-//      None
+/**
+ * Returns the index of the first 0 in the given bitmap block.
+ *
+ * @param bitmap_data Bitmap block that we search through
+ * @param block_size_bytes Size of block
+ *
+ * @return int: bit index of 0 in bitmap block, -1 if none are found in the given block
+ */
 static int find_first_zero_bit(const uint8_t *bitmap_data) {
     for (uint32_t byte_idx = 0; byte_idx < KTFS_BLKSZ; byte_idx++) {
         uint8_t current_byte = bitmap_data[byte_idx];
@@ -2315,21 +2269,19 @@ static int find_first_zero_bit(const uint8_t *bitmap_data) {
     return -1;
 }
 
-// Inputs:
-//      uint32_t *block_num_out: Pointer to store found free block number
-//
-// Outputs:
-//      int: 0 on success, error code otherwise
-//
-// Description:
-//      Scans filesystem block bitmap sequentially to find first available block.
-//      Marks the block as used in the bitmap and returns allocated block number 
-//      through *block_num_out.
-//
-// Side Effects:
-//      Calls cache_get_block and cache_release_block, modifies value pointed to
-//      by block_num_out, modifies bit corresponding to found block in cache,
-//      marks modified bitmap block dirty in cache
+/**
+ * Scans filesystem block bitmap sequentially to find first available block.
+ * Marks the block as used in the bitmap and returns allocated block number
+ * through *block_num_out.
+ *
+ * @param block_num_out Pointer to store found free block number
+ *
+ * @return int: 0 on success, error code otherwise
+ *
+ * @note Side effects: Calls cache_get_block and cache_release_block, modifies value pointed to
+ *       by block_num_out, modifies bit corresponding to found block in cache,
+ *       marks modified bitmap block dirty in cache
+ */
 static int ktfs_find_free_block(uint32_t *block_num_out) {
     // validate parameters
     if (!block_num_out) return -EINVAL;
@@ -2384,17 +2336,14 @@ static int ktfs_find_free_block(uint32_t *block_num_out) {
     return -ENODATABLKS;
 }
 
-// Inputs:
-//      None
-// Outputs:
-//      0 on success, negative error code on failure
-//
-// Description:
-//      Writes any buffered data from dirty blocks held in the block cache to
-//      storage device. This ensures data persistence up to the point of the flush.
-//
-// Side Effects:
-//      Calls cache_flush() on global ktfs_cache. Acquires and releases ktfs_global_lock.
+/**
+ * Writes any buffered data from dirty blocks held in the block cache to
+ * storage device. This ensures data persistence up to the point of the flush.
+ *
+ * @return 0 on success, negative error code on failure
+ *
+ * @note Side effects: Calls cache_flush() on global ktfs_cache. Acquires and releases ktfs_global_lock.
+ */
 int ktfs_flush(void) {
     int result = 0;
 

@@ -1,4 +1,7 @@
-// scnum.h - System call numbers
+/**
+ * @file scnum.h
+ * @brief System call numbers
+ */
 //
 // Copyright (c) 2024-2025 University of Illinois
 // SPDX-License-identifier: NCSA

@@ -1,4 +1,7 @@
-// ioimpl.h - Header for implementors of struct io
+/**
+ * @file ioimpl.h
+ * @brief Header for implementors of struct io
+ */
 //
 // Copyright (c) 2024-2025 University of Illinois
 // SPDX-License-identifier: NCSA

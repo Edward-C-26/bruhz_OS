@@ -1,4 +1,7 @@
-// assert.c - Assertion statements and panic function
+/**
+ * @file assert.c
+ * @brief Assertion statements and panic function
+ */
 //
 // Copyright (c) 2024-2025 University of Illinois
 // SPDX-License-identifier: NCSA

@@ -1,4 +1,7 @@
-// virtio.c - MMIO-based VirtIO. See end of the file for licenses
+/**
+ * @file virtio.c
+ * @brief MMIO-based VirtIO. See end of the file for licenses
+ */
 // 
 // Copyright (c) 2024-2025 University of Illinois
 // SPDX-License-identifier: NCSA

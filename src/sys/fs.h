@@ -1,4 +1,7 @@
-// fs.h - File system interface
+/**
+ * @file fs.h
+ * @brief File system interface
+ */
 //
 // Copyright (c) 2024-2025 University of Illinois
 // SPDX-License-identifier: NCSA

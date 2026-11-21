@@ -1,4 +1,7 @@
-// io.c - Unified I/O object
+/**
+ * @file io.c
+ * @brief Unified I/O object
+ */
 //
 // Copyright (c) 2024-2025 University of Illinois
 // SPDX-License-identifier: NCSA

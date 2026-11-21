@@ -1,4 +1,7 @@
-// thread.c - Threads
+/**
+ * @file thread.c
+ * @brief Threads
+ */
 //
 // Copyright (c) 2024-2025 University of Illinois
 // SPDX-License-identifier: NCSA
@@ -232,14 +235,19 @@ void thrmgr_init(void) {
     thrmgr_initialized = 1;
 }
 
-//Inputs: const char * name - optional name for alarm
-//  void (*entry)(void) - pointer to entry function
-//  eight optional arguments to the entry function
-//Ouptuts: Integer, return id of spawned thread
-//Description: Initialize a thread struct with the current running thread as its parnent
-//  Use the function inputs to set this threads entry function and arguments
-//  Spawned threads are set up to call thread_startup helper function to move around context
-//Side Effects: Initializes a new child thread, current thread now has a child
+/**
+ * Initialize a thread struct with the current running thread as its parnent
+ * Use the function inputs to set this threads entry function and arguments
+ * Spawned threads are set up to call thread_startup helper function to move around context
+ *
+ * @param name optional name for alarm
+ * @param entry pointer to entry function
+ *        eight optional arguments to the entry function
+ *
+ * @return Integer, return id of spawned thread
+ *
+ * @note Side effects: Initializes a new child thread, current thread now has a child
+ */
 int thread_spawn (
     const char * name,
     void (*entry)(void),
@@ -282,11 +290,12 @@ int thread_spawn (
     return child->id;
 }
 
-//Inputs: None
-//Ouptuts: None
-//Description: Call running_thread_suspend() for all threads but main, call halt success
-// for main, make parents adopt granchildren if thread exits
-//Side Effects: calls halt functions, running_thread_suspend, and can change children of threads
+/**
+ * Call running_thread_suspend() for all threads but main, call halt success
+ * for main, make parents adopt granchildren if thread exits
+ *
+ * @note Side effects: calls halt functions, running_thread_suspend, and can change children of threads
+ */
 void thread_exit(void) {
     // FIXME your code goes here
 
@@ -695,11 +704,14 @@ void idle_thread_func(void) {
 
 //MP 3.1: Locks
 
-//Inputs: struct lock * lock
-//Ouptuts: None
-//Description: Initializes lock struct and release condition struct within the lock.
-//Clears waiting list of released CV, and sets owner pointer, waiting counter, and claim count to 0.
-//Side Effects: Modifies values within the provided lock struct.
+/**
+ * Initializes lock struct and release condition struct within the lock.
+ * Clears waiting list of released CV, and sets owner pointer, waiting counter, and claim count to 0.
+ *
+ * @param lock
+ *
+ * @note Side effects: Modifies values within the provided lock struct.
+ */
 void lock_init(struct lock * lock){
     //Calls clear on waiting list of CV, no name provided 
     condition_init(&(lock->released), NULL);
@@ -710,11 +722,14 @@ void lock_init(struct lock * lock){
     return;
 }
 
-//Inputs: struct lock * lock
-//Ouptuts: None
-//Description: If lock is unclaimed, claims it for current thread and adds lock to the threads lock list.
-//Otherwise, wait for released condition variable of lock struct to be broadcast.
-//Side Effects: Modifies owner, wait num, and claim count of lock struct, can cause threads to wait.
+/**
+ * If lock is unclaimed, claims it for current thread and adds lock to the threads lock list.
+ * Otherwise, wait for released condition variable of lock struct to be broadcast.
+ *
+ * @param lock
+ *
+ * @note Side effects: Modifies owner, wait num, and claim count of lock struct, can cause threads to wait.
+ */
 void lock_acquire(struct lock * lock){
     //Allow recursive locking, owner can claim multiple times
     if(lock->owner == TP){
@@ -736,12 +751,15 @@ void lock_acquire(struct lock * lock){
     return;
 }
 
-//Inputs: struct lock * lock
-//Ouptuts: None
-//Description: If the lock has been claimed multiple times, decreases the claim count.
-//If the final claim on the lock is removed, set owner to NULL, removes the lock from
-//the thread's lock list, and broadcasts the condition variable 
-//Side Effects: Modifies owner and claim count of lock struct, calls condition broadcast.
+/**
+ * If the lock has been claimed multiple times, decreases the claim count.
+ * If the final claim on the lock is removed, set owner to NULL, removes the lock from
+ * the thread's lock list, and broadcasts the condition variable
+ *
+ * @param lock
+ *
+ * @note Side effects: Modifies owner and claim count of lock struct, calls condition broadcast.
+ */
 void lock_release(struct lock * lock){
     //Only the owner thread can release a lock
     if(lock->owner != TP){
@@ -783,12 +801,15 @@ void lock_release(struct lock * lock){
 
 //MP 3.2 Processes
 
-//Inputs: int tid: thread id
-//Ouptuts: struct process *: pointer to associated process of thread
-//Description: Returns a pointer to the associated process of thread with tid
-//             Checks if thread with tid exists and if it has a process, 
-//             returns an error if not
-//Side Effects: None
+/**
+ * Returns a pointer to the associated process of thread with tid
+ * Checks if thread with tid exists and if it has a process,
+ * returns an error if not
+ *
+ * @param tid thread id
+ *
+ * @return struct process *: pointer to associated process of thread
+ */
 struct process * thread_process(int tid){
     //Idle thread is not associated with process, return if tid = IDLE_TID
     if(tid == IDLE_TID){
@@ -809,11 +830,12 @@ struct process * thread_process(int tid){
     return target_thr->thrd_proc;
 }
 
-//Inputs: None
-//Ouptuts: struct process *: pointer to associated process of running thread
-//Description: Returns a pointer to the associated process of running thread
-//             calls thread_process() to do so
-//Side Effects: None
+/**
+ * Returns a pointer to the associated process of running thread
+ * calls thread_process() to do so
+ *
+ * @return struct process *: pointer to associated process of running thread
+ */
 struct process * running_thread_process(void){
     //Idle thread is not associated with process, return if tid = IDLE_TID
     if(TP->id == IDLE_TID){
@@ -829,11 +851,16 @@ struct process * running_thread_process(void){
     return out;
 }
 
-//Inputs: int tid: thread id, struct process * proc: process to set
-//Ouptuts: struct process *: pointer to associated process of thread
-//Description: Returns sets process of thread with tid to proc
-//             Checks if thread with tid exists and returns an error if not
-//Side Effects: Modifies the thread struct
+/**
+ * Returns sets process of thread with tid to proc
+ * Checks if thread with tid exists and returns an error if not
+ *
+ * @param tid thread id, struct process * proc: process to set
+ *
+ * @return struct process *: pointer to associated process of thread
+ *
+ * @note Side effects: Modifies the thread struct
+ */
 void thread_set_process(int tid, struct process * proc){
     //Idle thread is not associated with process, return if tid = IDLE_TID
     if(tid == IDLE_TID){

@@ -62,19 +62,14 @@ static int sysiodup(int oldfd, int newfd);
 //
 
 
-// Inputs:
-//      struct trap_fram * tfr: trap frame when exception handler calls this function
-//
-// Outputs:
-//      None
-//
-// Description:
-//      Updates sepc and calls the internal syscall() function, 
-//      stores results in a0 of trap frame
-//
-// Side Effects:
-//      Modifies trap frame and calls syscall()
-//
+/**
+ * Updates sepc and calls the internal syscall() function,
+ * stores results in a0 of trap frame
+ *
+ * @param tfr trap frame when exception handler calls this function
+ *
+ * @note Side effects: Modifies trap frame and calls syscall()
+ */
 void handle_syscall(struct trap_frame * tfr) {  
     //Continue from next instruction
     tfr->sepc += 4;
@@ -88,20 +83,17 @@ void handle_syscall(struct trap_frame * tfr) {
 //
 
 
-// Inputs:
-//      struct trap_fram * tfr: trap frame from handle_syscall()
-//
-// Outputs:
-//      int64_t: output of specific syscall or negative if error
-//
-// Description:
-//      Uses a switch statement on a7 from trap frame to call a specific syscall function
-//      Uses trap frame entries a0-a6 as inputs and returns the output
-//      If the number in a7 is invalid, returns a negative number
-//
-// Side Effects:
-//      Calls a specific syscall function
-//
+/**
+ * Uses a switch statement on a7 from trap frame to call a specific syscall function
+ * Uses trap frame entries a0-a6 as inputs and returns the output
+ * If the number in a7 is invalid, returns a negative number
+ *
+ * @param tfr trap frame from handle_syscall()
+ *
+ * @return int64_t: output of specific syscall or negative if error
+ *
+ * @note Side effects: Calls a specific syscall function
+ */
 int64_t syscall(const struct trap_frame * tfr) {
     //Switch statement calls syscall function base on number in a7 of trap frame
     //Returns output of the syscall function
@@ -163,18 +155,11 @@ int64_t syscall(const struct trap_frame * tfr) {
 
 
 
-// Inputs:
-//      None
-//
-// Outputs:
-//      None
-//
-// Description:
-//      Exits the current process by calling process_exit()
-//
-// Side Effects:
-//      Exits the current process
-//
+/**
+ * Exits the current process by calling process_exit()
+ *
+ * @note Side effects: Exits the current process
+ */
 int sysexit(void) {
     //Exit the current process
     process_exit();
@@ -183,21 +168,18 @@ int sysexit(void) {
 
 
 
-// Inputs:
-//      int fd: file descriptor containing io of elf executable to call process_exec on
-//      int argc: number of arguments passed to process
-//      char** argv: pointer to argument strings to process
-//
-// Outputs:
-//      int: returns possible error code of process_exec
-//
-// Description:
-//      Performs validity checks on fd and argv, removes io at fd from iotable
-//      Calls process exec on arguments passed into this function
-//
-// Side Effects:
-//      Calls process_exec and edits the iotable
-//
+/**
+ * Performs validity checks on fd and argv, removes io at fd from iotable
+ * Calls process exec on arguments passed into this function
+ *
+ * @param fd file descriptor containing io of elf executable to call process_exec on
+ * @param argc number of arguments passed to process
+ * @param argv pointer to argument strings to process
+ *
+ * @return int: returns possible error code of process_exec
+ *
+ * @note Side effects: Calls process_exec and edits the iotable
+ */
 int sysexec(int fd, int argc, char ** argv) {
     struct process * proc = current_process();
     //Ensure that fd is valid and contains an io endpoint in the iotab
@@ -231,21 +213,18 @@ int sysfork(const struct trap_frame * tfr) {
     return child_pid;
 }
 
-// Inputs:
-//      int tid: thread ID of child process to wait for exit
-//
-// Outputs:
-//      int: thread ID of child process exited
-//
-// Description:
-//      Calls thread_join to wait for the child process with specified tid to exit
-//      If tid=0 waits for any child of current process to exit, if no children or
-//      specified child process DNE then returns error
-//
-// Side Effects:
-//      Calls thread_join() which can yield control of current thread and reclaim
-//      exited child threads
-//
+/**
+ * Calls thread_join to wait for the child process with specified tid to exit
+ * If tid=0 waits for any child of current process to exit, if no children or
+ * specified child process DNE then returns error
+ *
+ * @param tid thread ID of child process to wait for exit
+ *
+ * @return int: thread ID of child process exited
+ *
+ * @note Side effects: Calls thread_join() which can yield control of current thread and reclaim
+ *       exited child threads
+ */
 int syswait(int tid) {
     //Call thread_join() and retun the thread ID of exited child process, 
     //if no child processes or tid is not child return error value
@@ -284,20 +263,17 @@ int sysprint(const char * msg) {
     return 0;
 }
 
-// Inputs:
-//      unsigned long us: Number of microseconds to sleep for
-//
-// Outputs:
-//      int: return 0 on completion
-//
-// Description:
-//      If the timer is not already initialized, initialize it
-//      Use an alarm to sleep the process for us many microseconds
-//
-// Side Effects:
-//      Will initialize the timer if not already done
-//      Creates an alarm and yields control of process to sleep
-//
+/**
+ * If the timer is not already initialized, initialize it
+ * Use an alarm to sleep the process for us many microseconds
+ *
+ * @param us Number of microseconds to sleep for
+ *
+ * @return int: return 0 on completion
+ *
+ * @note Side effects: Will initialize the timer if not already done
+ *       Creates an alarm and yields control of process to sleep
+ */
 int sysusleep(unsigned long us) {
     //Use an alarm to sleep for us microseconds, initialize the timer if needed
     if(!timer_initialized)
@@ -585,20 +561,17 @@ int sysioctl(int fd, int cmd, void * arg) {
 }
 
 
-// Inputs:
-//      int * wfdptr: pointer to fd to assign writeable io to, if negative find a valid one
-//      int * rfdptr: pointer to fd to assign readable io to, if negative find a valid one
-//
-// Outputs:
-//      int: return 0 if succesful, -EBADFD if fd error, and -EMFILE if no fd left in iotab
-//
-// Description:
-//      If wfdptr or rfdptr are negative, find a free fd in the table for them
-//      Call create_pipeline and assign the wio and rio to wfdptr and rfdptr in the io table
-//
-// Side Effects:
-//      Modifies the io table of the current process and creates a pipe
-//
+/**
+ * If wfdptr or rfdptr are negative, find a free fd in the table for them
+ * Call create_pipeline and assign the wio and rio to wfdptr and rfdptr in the io table
+ *
+ * @param wfdptr pointer to fd to assign writeable io to, if negative find a valid one
+ * @param rfdptr pointer to fd to assign readable io to, if negative find a valid one
+ *
+ * @return int: return 0 if succesful, -EBADFD if fd error, and -EMFILE if no fd left in iotab
+ *
+ * @note Side effects: Modifies the io table of the current process and creates a pipe
+ */
 int syspipe(int * wfdptr, int * rfdptr) {
     //Check for NULL fd pointers, return error if either is NULL
     if(wfdptr == NULL || rfdptr == NULL){
@@ -655,19 +628,16 @@ int syspipe(int * wfdptr, int * rfdptr) {
 }
 
 
-// Inputs:
-//      const char * name: Name of file to create in fs
-//
-// Outputs:
-//      int: return 0 if succesful and negative value if error
-//
-// Description:
-//      Create a new file of size 0 in the filesystem with the specified name
-//      If an error occurs, return a negative value
-//
-// Side Effects:
-//      calls ktfs_create()
-//
+/**
+ * Create a new file of size 0 in the filesystem with the specified name
+ * If an error occurs, return a negative value
+ *
+ * @param name Name of file to create in fs
+ *
+ * @return int: return 0 if succesful and negative value if error
+ *
+ * @note Side effects: calls ktfs_create()
+ */
 int sysfscreate(const char* name) {
     int res = fscreate(name);
     if (res < 0){
@@ -678,19 +648,16 @@ int sysfscreate(const char* name) {
 
 
 
-// Inputs:
-//      const char * name: Name of file to delete from
-//
-// Outputs:
-//      int: return 0 if succesful and negative value if error
-//
-// Description:
-//      Delete a file in the filesystem with the specified name
-//      If an error occurs, return a negative value
-//
-// Side Effects:
-//      calls ktfs_delete()
-//
+/**
+ * Delete a file in the filesystem with the specified name
+ * If an error occurs, return a negative value
+ *
+ * @param name Name of file to delete from
+ *
+ * @return int: return 0 if succesful and negative value if error
+ *
+ * @note Side effects: calls ktfs_delete()
+ */
 int sysfsdelete(const char* name) {
     int res = fsdelete(name);
     if (res < 0){
@@ -700,21 +667,18 @@ int sysfsdelete(const char* name) {
 }
 
 
-// Inputs:
-//      int oldfd: file descriptor that is index to io pointer to duplicate in iotab
-//      int newfd: file descriptor that is index in iotab where duplicate is stored
-//
-// Outputs:
-//      int: fd of new reference to duplicated io pointer
-//
-// Description:
-//      Ensures that oldfd is valid and full and new fd is valid. If newfd is
-//      already open, it is closed first (dup2 semantics). Adds a reference to
-//      io ptr in oldref, increments refcnt, and stores it in newref
-//
-// Side Effects:
-//      Modifies iotab and increments refcnt of io object
-//
+/**
+ * Ensures that oldfd is valid and full and new fd is valid. If newfd is
+ * already open, it is closed first (dup2 semantics). Adds a reference to
+ * io ptr in oldref, increments refcnt, and stores it in newref
+ *
+ * @param oldfd file descriptor that is index to io pointer to duplicate in iotab
+ * @param newfd file descriptor that is index in iotab where duplicate is stored
+ *
+ * @return int: fd of new reference to duplicated io pointer
+ *
+ * @note Side effects: Modifies iotab and increments refcnt of io object
+ */
 int sysiodup(int oldfd, int newfd){
     struct process *proc = current_process();
     //Ensure that old fd is valid and return an error if not

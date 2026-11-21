@@ -1,4 +1,7 @@
-// device.h - Interface to device system
+/**
+ * @file device.h
+ * @brief Interface to device system
+ */
 //
 // Copyright (c) 2024-2025 University of Illinois
 // SPDX-License-identifier: NCSA

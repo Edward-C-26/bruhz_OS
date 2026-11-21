@@ -1,4 +1,7 @@
-// excp.c - Exception handlers
+/**
+ * @file excp.c
+ * @brief Exception handlers
+ */
 //
 // Copyright (c) 2024-2025 University of Illinois
 // SPDX-License-identifier: NCSA

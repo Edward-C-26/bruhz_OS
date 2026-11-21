@@ -1,4 +1,7 @@
-// rtc.c - Goldfish RTC driver
+/**
+ * @file rtc.c
+ * @brief Goldfish RTC driver
+ */
 // 
 // Copyright (c) 2024-2025 University of Illinois
 // SPDX-License-identifier: NCSA
@@ -55,12 +58,15 @@ static uint64_t read_real_time(struct rtc_regs * regs);
 // EXPORTED FUNCTION DEFINITIONS
 // 
 
-//Inputs: void * mmio_base - base address of the RTC registers
-//Ouptuts: None
-//Description: Creates and attatches the io interface to the newly initialized rtc struct
-//  Mmio base is the address of the rtc registers and is connected to the rtc struct
-//  The io interface of the rtc is initialized and the rtc is registered as a device
-//Side Effects: Creates a new rtc object and prepares it to be communicated with
+/**
+ * Creates and attatches the io interface to the newly initialized rtc struct
+ * Mmio base is the address of the rtc registers and is connected to the rtc struct
+ * The io interface of the rtc is initialized and the rtc is registered as a device
+ *
+ * @param mmio_base base address of the RTC registers
+ *
+ * @note Side effects: Creates a new rtc object and prepares it to be communicated with
+ */
 void rtc_attach(void * mmio_base) {
   //check if the MMIO base is a NULL pointer and return if so
   if(mmio_base == NULL) {
@@ -85,12 +91,17 @@ void rtc_attach(void * mmio_base) {
   return;
 }
 
-//Inputs: struct io ** ioptr - a pointer the the io pointer to be set to the rtc's io pointer
-//   void * aux - a pointer to a rtc device to set up
-//Ouptuts: Integer, 0 indicates success and -ENOTSUP indicates failure
-//Description: If the inputs are valid, sets *ioptr to the io pointer of aux
-//  Also increments the refcount of the rtc's iopointer
-//Side Effects: Allows communication with the rtc through a reference to its io pointer
+/**
+ * If the inputs are valid, sets *ioptr to the io pointer of aux
+ * Also increments the refcount of the rtc's iopointer
+ *
+ * @param ioptr a pointer the the io pointer to be set to the rtc's io pointer
+ * @param aux a pointer to a rtc device to set up
+ *
+ * @return Integer, 0 indicates success and -ENOTSUP indicates failure
+ *
+ * @note Side effects: Allows communication with the rtc through a reference to its io pointer
+ */
 int rtc_open(struct io ** ioptr, void * aux) {
   //Ensure io pointer reference and aux aren't NULL, indicate failure if they are
   if(ioptr == NULL || aux == NULL) {
@@ -106,11 +117,14 @@ int rtc_open(struct io ** ioptr, void * aux) {
   return 0;
 }
 
-//Inputs: struct io * io - A pointer to the io of an rtc to close
-//Ouptuts: None
-//Description: If the inputs are valid and the refcount of the io pointer is greater than 0
-//  then close a reference to the device. If refcount is 0, return and do nothing.
-//Side Effects: May close a reference to the io pointer provided and may decrement the refcnt
+/**
+ * If the inputs are valid and the refcount of the io pointer is greater than 0
+ * then close a reference to the device. If refcount is 0, return and do nothing.
+ *
+ * @param io A pointer to the io of an rtc to close
+ *
+ * @note Side effects: May close a reference to the io pointer provided and may decrement the refcnt
+ */
 void rtc_close(struct io * io) {
   //Ensure that the io pointer input is not NULL
   if(io == NULL) {
@@ -128,14 +142,17 @@ void rtc_close(struct io * io) {
   return;
 }
 
-//Inputs: struct io * io - A pointer to the io of an rtc to interact with
-//  int cmd - number that indicates interaction type with io
-//  void * arg - optional arguments to interaction with io
-//Ouptuts: Returns an integer that is the output of the function specified by cmd
-//  If an error occurred, returns -ENOTSUP
-//Description: If the inputs are valid, outputs a value based on cmd and args.
-//  It is currently only set up to return the block size
-//Side Effects: None
+/**
+ * If the inputs are valid, outputs a value based on cmd and args.
+ * It is currently only set up to return the block size
+ *
+ * @param io A pointer to the io of an rtc to interact with
+ * @param cmd number that indicates interaction type with io
+ * @param arg optional arguments to interaction with io
+ *
+ * @return Returns an integer that is the output of the function specified by cmd
+ *         If an error occurred, returns -ENOTSUP
+ */
 int rtc_cntl(struct io * io, int cmd, void * arg) {
   //Ensure that the io pointer and argument pointer are not NULL
   if(io == NULL || arg == NULL) {
@@ -154,13 +171,18 @@ int rtc_cntl(struct io * io, int cmd, void * arg) {
   return -ENOTSUP;
 }
 
-//Inputs: struct io * io - A pointer to the io of an rtc to read from
-//  void * buf - Buffer to write the read value to
-// long bufsz - size of the buffer in bytes
-//Ouptuts: long matching the number of bytes read, -ENOTSUP if an error occurs
-//Description: If the inputs are valid, calls the read_real_time() helper function
-// Gives the helper function a pointer to the registers of the rtc device and recieves the time
-//Side Effects: Calls the helper function read_real_time()
+/**
+ * If the inputs are valid, calls the read_real_time() helper function
+ * Gives the helper function a pointer to the registers of the rtc device and recieves the time
+ *
+ * @param io A pointer to the io of an rtc to read from
+ * @param buf Buffer to write the read value to
+ * @param bufsz size of the buffer in bytes
+ *
+ * @return long matching the number of bytes read, -ENOTSUP if an error occurs
+ *
+ * @note Side effects: Calls the helper function read_real_time()
+ */
 long rtc_read(struct io * io, void * buf, long bufsz) {
   //Ensure the io pointer and buffer pointer are not NULL
     if(io == NULL || buf == NULL) {
@@ -181,11 +203,16 @@ long rtc_read(struct io * io, void * buf, long bufsz) {
     return 8;
 }
 
-//Inputs: struct rtc_regs * regs - pointer to registers to read the time from
-//Ouptuts: uint64_t which is the 64-bit time that was read
-//Description: Reads the low bits of the time first to latch the higher ones in place
-// Then reads the higher bits and combines the two parts into a 64-bit time
-//Side Effects: Accesses the time registers for an rtc device
+/**
+ * Reads the low bits of the time first to latch the higher ones in place
+ * Then reads the higher bits and combines the two parts into a 64-bit time
+ *
+ * @param regs pointer to registers to read the time from
+ *
+ * @return uint64_t which is the 64-bit time that was read
+ *
+ * @note Side effects: Accesses the time registers for an rtc device
+ */
 uint64_t read_real_time(struct rtc_regs * regs) {
   
   //Read the lower time bits, then the high time bits and combine them into a 64-bit value

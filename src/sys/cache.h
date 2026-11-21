@@ -1,4 +1,7 @@
-// cache.h - Block cache for a storage device
+/**
+ * @file cache.h
+ * @brief Block cache for a storage device
+ */
 //
 // Copyright (c) 2025 University of Illinois
 // SPDX-License-identifier: NCSA

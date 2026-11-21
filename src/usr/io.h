@@ -1,4 +1,7 @@
-// io.h - Abstract io interface
+/**
+ * @file io.h
+ * @brief Abstract io interface
+ */
 //
 // Copyright (c) 2024-2025 University of Illinois
 // SPDX-License-identifier: NCSA

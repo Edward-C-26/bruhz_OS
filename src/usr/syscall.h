@@ -1,4 +1,7 @@
-// syscall.h - System call function headers
+/**
+ * @file syscall.h
+ * @brief System call function headers
+ */
 //
 // Copyright (c) 2024-2025 University of Illinois
 // SPDX-License-identifier: NCSA

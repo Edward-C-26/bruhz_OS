@@ -1,4 +1,7 @@
-// thread.h - A thread of execution
+/**
+ * @file thread.h
+ * @brief A thread of execution
+ */
 //
 // Copyright (c) 2024-2025 University of Illinois
 // SPDX-License-identifier: NCSA

@@ -41,12 +41,15 @@ void timer_init(void) {
     timer_initialized = 1;
 }
 
-//Inputs: struct alarm * al - pointer to alarm to initialize
-//  const char * name - optional name for alarm
-//Ouptuts: None
-//Description: Set up the alarm struct provided by setting its twake and next values
-//also initializes the next list in the condition of the alarm struct
-//Side Effects: Sets members of an alarm struct
+/**
+ * Set up the alarm struct provided by setting its twake and next values
+ * also initializes the next list in the condition of the alarm struct
+ *
+ * @param al pointer to alarm to initialize
+ * @param name optional name for alarm
+ *
+ * @note Side effects: Sets members of an alarm struct
+ */
 void alarm_init(struct alarm * al, const char * name) {
     //Ensure that al is not a NULL pointer
     assert(al != NULL);
@@ -75,14 +78,17 @@ void alarm_init(struct alarm * al, const char * name) {
 
 }
 
-//Inputs: struct alarm * al - pointer to alarm wake up
-//  unsigned long long tcnt
-//Ouptuts: None
-//Description: If the alarm has not already expired, add it to the sleep_list
-//  with an updated twake incremented by tcnt. Call condition wait on the new alarm
-// to put it to sleep
-//Side Effects: Sets twake of alarms, adds elements to sleep_list, disables interrupts
-// calls a condition_wait on added alarms
+/**
+ * If the alarm has not already expired, add it to the sleep_list
+ * with an updated twake incremented by tcnt. Call condition wait on the new alarm
+ * to put it to sleep
+ *
+ * @param al pointer to alarm wake up
+ * @param tcnt
+ *
+ * @note Side effects: Sets twake of alarms, adds elements to sleep_list, disables interrupts
+ *       calls a condition_wait on added alarms
+ */
 void alarm_sleep(struct alarm * al, unsigned long long tcnt) {
     unsigned long long now;
     struct alarm * prev;
@@ -192,12 +198,14 @@ void sleep_us(unsigned long us) {
     alarm_sleep_us(&al, us);
 }
 
-// handle_timer_interrupt() is dispatched from intr_handler in intr.c
-//Inputs: None
-//Ouptuts: None
-//Description: Walks through the sleep_list and wakes up alarms past the threshold
-//  Sets a new threshold and calls the condition variables of all awoken threads
-//Side Effects: Condition broadcast is called, sleep_list is modified
+/**
+ * handle_timer_interrupt() is dispatched from intr_handler in intr.c
+ *
+ * Walks through the sleep_list and wakes up alarms past the threshold
+ * Sets a new threshold and calls the condition variables of all awoken threads
+ *
+ * @note Side effects: Condition broadcast is called, sleep_list is modified
+ */
 void handle_timer_interrupt(void) {
     struct alarm * head = sleep_list;
     struct alarm * next;

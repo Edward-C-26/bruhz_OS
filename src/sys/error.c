@@ -1,4 +1,7 @@
-// error.c - Error names
+/**
+ * @file error.c
+ * @brief Error names
+ */
 //
 // Copyright (c) 2024-2025 University of Illinois
 // SPDX-License-identifier: NCSA

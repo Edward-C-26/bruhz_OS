@@ -1,4 +1,7 @@
-// device.c - Device manager and device operations
+/**
+ * @file device.c
+ * @brief Device manager and device operations
+ */
 //
 // Copyright (c) 2024-2025 University of Illinois
 // SPDX-License-identifier: NCSA

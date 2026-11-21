@@ -1,4 +1,7 @@
-// string.c - String and memory functions
+/**
+ * @file string.c
+ * @brief String and memory functions
+ */
 //
 // Copyright (c) 2024-2025 University of Illinois
 // SPDX-License-identifier: NCSA

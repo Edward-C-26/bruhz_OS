@@ -1,4 +1,7 @@
-// uart.h -  NS8250-compatible uart port
+/**
+ * @file uart.h
+ * @brief NS8250-compatible uart port
+ */
 //
 // Copyright (c) 2024-2025 University of Illinois
 // SPDX-License-identifier: NCSA

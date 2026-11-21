@@ -1,4 +1,7 @@
-// viorng.c - VirtIO rng device
+/**
+ * @file viorng.c
+ * @brief VirtIO rng device
+ */
 // 
 // Copyright (c) 2024-2025 University of Illinois
 // SPDX-License-identifier: NCSA
@@ -85,13 +88,16 @@ static void viorng_isr(int irqno, void * aux);
 
 // Attaches a VirtIO rng device. Declared and called directly from virtio.c.
 
-//Inputs: virtio_mmio_regs * regs - register map to connect to viorng device
-//  int irqno - interrupt request number of the viorng device
-//Ouptuts: None
-//Description: Initializes the virtqueue by negotiating features and setting registers
-// Allocates memory for the viorng device, registers it, sets up its io interface, 
-//  Also connects the viorng object to the virtqueue. 
-//Side Effects: Initializes the virtqueue and the viorng device
+/**
+ * Initializes the virtqueue by negotiating features and setting registers
+ * Allocates memory for the viorng device, registers it, sets up its io interface,
+ * Also connects the viorng object to the virtqueue.
+ *
+ * @param regs register map to connect to viorng device
+ * @param irqno interrupt request number of the viorng device
+ *
+ * @note Side effects: Initializes the virtqueue and the viorng device
+ */
 void viorng_attach(volatile struct virtio_mmio_regs * regs, int irqno) {
     //           FIXME add additional declarations here if needed
 
@@ -157,13 +163,18 @@ void viorng_attach(volatile struct virtio_mmio_regs * regs, int irqno) {
     __sync_synchronize();
 }
 
-//Inputs: struct io ** iotpr - reference to io pointer used by the device
-//  void * aux - pointer to viorng device to be opened
-//Ouptuts: Int, 0 if success or -ENOTSUP/-EBUSY if failure
-//Description: Checks that the arguments a are valid and that viorng is not already open
-//  Initializes the condition variable and ring buffer, sets up viorng interrupts
-//  , enables virtqueue, and updates device referense to ioptr of viorng 
-//Side Effects: Enables virtqueue, allows for viorng interrupts, performs initialization
+/**
+ * Checks that the arguments a are valid and that viorng is not already open
+ * Initializes the condition variable and ring buffer, sets up viorng interrupts
+ * , enables virtqueue, and updates device referense to ioptr of viorng
+ *
+ * @param iotpr reference to io pointer used by the device
+ * @param aux pointer to viorng device to be opened
+ *
+ * @return Int, 0 if success or -ENOTSUP/-EBUSY if failure
+ *
+ * @note Side effects: Enables virtqueue, allows for viorng interrupts, performs initialization
+ */
 int viorng_open(struct io ** ioptr, void * aux) {
     //Check for NULL pointers
     if(ioptr == NULL || aux == NULL){
@@ -195,10 +206,13 @@ int viorng_open(struct io ** ioptr, void * aux) {
     return 0;
 }
 
-//Inputs: struct io * io - pointer to viorng device to close
-//Ouptuts: None
-//Description: If inputs are valid, reset queue and virtqueue and disable virtqueue interrupts
-//Side Effects: Resets the virtqueue and viorng members, disables PLIC interrupts
+/**
+ * If inputs are valid, reset queue and virtqueue and disable virtqueue interrupts
+ *
+ * @param io pointer to viorng device to close
+ *
+ * @note Side effects: Resets the virtqueue and viorng members, disables PLIC interrupts
+ */
 void viorng_close(struct io * io) {
     //Check for NULL pointers
     if(io == NULL){
@@ -224,14 +238,19 @@ void viorng_close(struct io * io) {
 
 }
 
-//Inputs: struct io * io - A pointer to the io of a viorng to read from
-//  void * buf - Buffer to write the read value to
-// long bufsz - size of the buffer in bytes
-//Ouptuts: Long representing number of bytes read
-//Description: Reads a max of VIORNG_BUFSZ bytes from the viorng device across the virtqueue
-// If the number of bytes read is small, can reuse some old ones, otherwise need to interrupt device
-// A condition wait is used to wait for new data from the viorng device.
-//Side Effects: Requests data from the viorng device and can exit the thread during condition wait.
+/**
+ * Reads a max of VIORNG_BUFSZ bytes from the viorng device across the virtqueue
+ * If the number of bytes read is small, can reuse some old ones, otherwise need to interrupt device
+ * A condition wait is used to wait for new data from the viorng device.
+ *
+ * @param io A pointer to the io of a viorng to read from
+ * @param buf Buffer to write the read value to
+ * @param bufsz size of the buffer in bytes
+ *
+ * @return Long representing number of bytes read
+ *
+ * @note Side effects: Requests data from the viorng device and can exit the thread during condition wait.
+ */
 long viorng_read(struct io * io, void * buf, long bufsz) {
     //Check for NULL pointers
     if(io == NULL || buf == NULL){
@@ -299,11 +318,14 @@ long viorng_read(struct io * io, void * buf, long bufsz) {
     return read;
 }
 
-//Inputs: int irqno - request number of interrupt signalled
-//  void * aux - pointer to viorng device that interrupt originated from
-//Ouptuts: None
-//Description: Writes to interrupt acknowledge register and wakes up condition variable when data  ready
-//Side Effects: Wakes up the condition variable for viorng and writes to the interrupt acknowledge register
+/**
+ * Writes to interrupt acknowledge register and wakes up condition variable when data  ready
+ *
+ * @param irqno request number of interrupt signalled
+ * @param aux pointer to viorng device that interrupt originated from
+ *
+ * @note Side effects: Wakes up the condition variable for viorng and writes to the interrupt acknowledge register
+ */
 void viorng_isr(int irqno, void * aux) {
     //Check for NULL pointers
     if(aux == NULL){

@@ -1,4 +1,7 @@
-// conf.h - Compile-time configuration constants
+/**
+ * @file conf.h
+ * @brief Compile-time configuration constants
+ */
 //
 // Copyright (c) 2025 University of Illinois
 // SPDX-License-identifier: NCSA

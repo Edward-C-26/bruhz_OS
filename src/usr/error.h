@@ -1,4 +1,7 @@
-// error.h - Error numbers
+/**
+ * @file error.h
+ * @brief Error numbers
+ */
 //
 // Copyright (c) 2024-2025 University of Illinois
 // SPDX-License-identifier: NCSA

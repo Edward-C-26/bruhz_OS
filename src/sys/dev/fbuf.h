@@ -1,4 +1,7 @@
-// fbuf.h - ioctls for a frame buffer device (e.g. viogpu)
+/**
+ * @file fbuf.h
+ * @brief ioctls for a frame buffer device (e.g. viogpu)
+ */
 // 
 // Copyright (c) 2025 University of Illinois
 // SPDX-License-identifier: NCSA

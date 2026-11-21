@@ -1,4 +1,7 @@
-// console.h - Console i/o
+/**
+ * @file console.h
+ * @brief Console i/o
+ */
 //
 // Copyright (c) 2024-2025 University of Illinois
 // SPDX-License-identifier: NCSA

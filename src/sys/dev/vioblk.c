@@ -1,4 +1,7 @@
-// vioblk.c - VirtIO serial port (console)
+/**
+ * @file vioblk.c
+ * @brief VirtIO serial port (console)
+ */
 // 
 // Copyright (c) 2024-2025 University of Illinois
 // SPDX-License-identifier: NCSA
@@ -160,18 +163,18 @@ static void vioblk_isr(int srcno, void * aux);
 // EXPORTED FUNCTION DEFINITIONS
 //
 
-//Inputs: regs - memory mapped registers to be used for the vioblk device
-//        irqno - interrupt request number for the vioblk device
-
-//Outputs: None
-
-//Description: Allocates a vioblk device struct in memory and initializes its member variables. 
-//             Negotiates features of vioblk device and sets the block size
-//             Initializes io interface for vioblk device
-//             Sets up the structure of the indirect descriptor table for vioblk requests
-//             Attaches virtqueue and registers device with device table
-
-//Side Effects: Creates a new vioblk struct and registers it with the device table
+/**
+ * Allocates a vioblk device struct in memory and initializes its member variables.
+ * Negotiates features of vioblk device and sets the block size
+ * Initializes io interface for vioblk device
+ * Sets up the structure of the indirect descriptor table for vioblk requests
+ * Attaches virtqueue and registers device with device table
+ *
+ * @param regs memory mapped registers to be used for the vioblk device
+ * @param irqno interrupt request number for the vioblk device
+ *
+ * @note Side effects: Creates a new vioblk struct and registers it with the device table
+ */
 void vioblk_attach(volatile struct virtio_mmio_regs * regs, int irqno) {
 
     // Negotiate features. We need:
@@ -283,17 +286,19 @@ void vioblk_attach(volatile struct virtio_mmio_regs * regs, int irqno) {
 
 }
 
-//Inputs: ioptr - reference for io pointer to opened vioblk block device
-//        aux - pointer to vioblk device to open
-
-//Outputs: 0 if succesful or an error code in unsuccesful
-
-//Description: Checks if the vioblk device is busy and returns error if so
-//             Sets up ring buffer, condition var, lock, virtqueue, and enables vioblk on PLIC
-//             Places a pointer to the bioblk io in *ioptr
-
-//Side Effects: Disables interrupts and puts thread to sleep while waiting for
-//              read data from device. Overwrites data in buf.
+/**
+ * Checks if the vioblk device is busy and returns error if so
+ * Sets up ring buffer, condition var, lock, virtqueue, and enables vioblk on PLIC
+ * Places a pointer to the bioblk io in *ioptr
+ *
+ * @param ioptr reference for io pointer to opened vioblk block device
+ * @param aux pointer to vioblk device to open
+ *
+ * @return 0 if succesful or an error code in unsuccesful
+ *
+ * @note Side effects: Disables interrupts and puts thread to sleep while waiting for
+ *       read data from device. Overwrites data in buf.
+ */
 int vioblk_open(struct io ** ioptr, void * aux) {
     //Check for NULL pointers
     if(ioptr == NULL || aux == NULL){
@@ -326,14 +331,14 @@ int vioblk_open(struct io ** ioptr, void * aux) {
     return 0;
 }
 
-//Inputs: io - io pointer to vioblk block device
-
-//Outputs: None
-
-//Description: Checks if there are any references to the vioblk device
-//             If not, resets the ring buffer, virtqueue, and disables vioblk on the PLIC
-
-//Side Effects: Closes the vioblk device with the io pointer passed to the function
+/**
+ * Checks if there are any references to the vioblk device
+ * If not, resets the ring buffer, virtqueue, and disables vioblk on the PLIC
+ *
+ * @param io io pointer to vioblk block device
+ *
+ * @note Side effects: Closes the vioblk device with the io pointer passed to the function
+ */
 void vioblk_close(struct io * io) {
     //Check for NULL pointers
     if(io == NULL){
@@ -359,20 +364,22 @@ void vioblk_close(struct io * io) {
 
 }
 
-//Inputs: io - io pointer to vioblk block device
-//        pos - starting position of read in vioblk device (in bytes)
-//        buf - pointer to buffer to fill with read data
-//        bufsz - number of bytes to read from vioblk device into buffer
-
-//Outputs: Number of bytes read or an error code
-
-//Description: Reads the blocks containing the bytes requested from memory.
-//             Adjusts the read to be block aligned and within the device capacity.
-//             Copies the requested data from the read blocks to the buffer
-//             Returns the number of bytes read from the device.
-
-//Side Effects: Disables interrupts and puts thread to sleep while waiting for
-//              read data from device. Overwrites data in buf.
+/**
+ * Reads the blocks containing the bytes requested from memory.
+ * Adjusts the read to be block aligned and within the device capacity.
+ * Copies the requested data from the read blocks to the buffer
+ * Returns the number of bytes read from the device.
+ *
+ * @param io io pointer to vioblk block device
+ * @param pos starting position of read in vioblk device (in bytes)
+ * @param buf pointer to buffer to fill with read data
+ * @param bufsz number of bytes to read from vioblk device into buffer
+ *
+ * @return Number of bytes read or an error code
+ *
+ * @note Side effects: Disables interrupts and puts thread to sleep while waiting for
+ *       read data from device. Overwrites data in buf.
+ */
 long vioblk_readat(struct io * io, unsigned long long pos, void * buf, long bufsz){
     //Check for NULL pointers
     if(io == NULL || buf == NULL){
@@ -458,21 +465,23 @@ long vioblk_readat(struct io * io, unsigned long long pos, void * buf, long bufs
     return read;
 }
 
-//Inputs: io - io pointer to vioblk block device
-//        pos - starting position of write in vioblk device (in bytes)
-//        buf - pointer to buffer cointaining data to write
-//        len - number of bytes to write from buffer to block device
-
-//Outputs: Number of bytes written or an error code
-
-//Description: Writes the requested bytes to the corrsponding location in the block device
-//             Adjusts the write to be block aligned and within the device capacity.
-//             Reads the blocks that will be written to and modifies the necessary bytes.
-//             Copies the requested data from the buffer to the blocks and writes these blocks.
-//             Returns the number of bytes written to the device.
-
-//Side Effects: Disables interrupts and puts thread to sleep while waiting for
-//              write data from device. Overwrites data in block device.
+/**
+ * Writes the requested bytes to the corrsponding location in the block device
+ * Adjusts the write to be block aligned and within the device capacity.
+ * Reads the blocks that will be written to and modifies the necessary bytes.
+ * Copies the requested data from the buffer to the blocks and writes these blocks.
+ * Returns the number of bytes written to the device.
+ *
+ * @param io io pointer to vioblk block device
+ * @param pos starting position of write in vioblk device (in bytes)
+ * @param buf pointer to buffer cointaining data to write
+ * @param len number of bytes to write from buffer to block device
+ *
+ * @return Number of bytes written or an error code
+ *
+ * @note Side effects: Disables interrupts and puts thread to sleep while waiting for
+ *       write data from device. Overwrites data in block device.
+ */
 long vioblk_writeat(struct io * io, unsigned long long pos, const void * buf, long len){
     //Check for NULL pointers
     if(io == NULL || buf == NULL){
@@ -564,16 +573,16 @@ long vioblk_writeat(struct io * io, unsigned long long pos, const void * buf, lo
     return written;
 }
 
-//Inputs: io - io pointer to vioblk block device
-//        cmd - command that determines what the function should return
-//        arg - optional argument to the command (unused for implemented commands)
-
-//Outputs: block size in bytes, capacity in bytes, or an error code if invalid command
-
-//Description: If cmd = GETBLKSZ, return the block size, if cmd = GETEND return the capacity
-//             Return an error code for all other cases
-
-//Side Effects: None
+/**
+ * If cmd = GETBLKSZ, return the block size, if cmd = GETEND return the capacity
+ * Return an error code for all other cases
+ *
+ * @param io io pointer to vioblk block device
+ * @param cmd command that determines what the function should return
+ * @param arg optional argument to the command (unused for implemented commands)
+ *
+ * @return block size in bytes, capacity in bytes, or an error code if invalid command
+ */
 int vioblk_cntl(struct io * io, int cmd, void * arg){
     //Check for NULL pointer
     if(io == NULL) {
@@ -600,15 +609,15 @@ int vioblk_cntl(struct io * io, int cmd, void * arg){
         return -ENOTSUP;
 }
 
-//Inputs: srcno - source number of device that raised interrupt
-//        aux - pointer to vioblk device that raised interrupt
-
-//Outputs: None
-
-//Description: Writes to vioblk device registers to acknowledge interrupt
-//             Wakes up readat/writeat functions waiting for data_ready by broadcasting it
-
-//Side Effects: Broadcasts data_ready and wakes up threads waiting on it
+/**
+ * Writes to vioblk device registers to acknowledge interrupt
+ * Wakes up readat/writeat functions waiting for data_ready by broadcasting it
+ *
+ * @param srcno source number of device that raised interrupt
+ * @param aux pointer to vioblk device that raised interrupt
+ *
+ * @note Side effects: Broadcasts data_ready and wakes up threads waiting on it
+ */
 void vioblk_isr(int srcno, void * aux){
     //Check for NULL pointers
     if(aux == NULL){

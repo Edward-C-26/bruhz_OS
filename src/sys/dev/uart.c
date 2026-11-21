@@ -1,4 +1,7 @@
-// uart.c - NS8250-compatible uart port
+/**
+ * @file uart.c
+ * @brief NS8250-compatible uart port
+ */
 // 
 // Copyright (c) 2024-2025 University of Illinois
 // SPDX-License-identifier: NCSA
@@ -154,14 +157,19 @@ void uart_attach(void * mmio_base, int irqno) {
         uart->instno = register_device(UART_NAME, NULL, NULL);
 }
 
-//Inputs: struct io ** ioptr - a pointer the the io pointer to be set to the UART's io pointer
-//  void * aux a pointer to a UART device to set up
-//Ouptuts: Integer, 0 indicates success and -EBUSY indicates failure
-//Description: If the device is not already in use, initialize the ring buffers and condition variables
-//  Then enables source with PLIC, sets registers of UART, and enables global inerrupts
-//  Finally, sets reference to the io pointer to the UART io pointer
-//Side Effects: Sets a UART device up with the plic initializes its members, and provides a
-// reference to an io pointer to communicate to it with
+/**
+ * If the device is not already in use, initialize the ring buffers and condition variables
+ * Then enables source with PLIC, sets registers of UART, and enables global inerrupts
+ * Finally, sets reference to the io pointer to the UART io pointer
+ *
+ * @param ioptr a pointer the the io pointer to be set to the UART's io pointer
+ *        void * aux a pointer to a UART device to set up
+ *
+ * @return Integer, 0 indicates success and -EBUSY indicates failure
+ *
+ * @note Side effects: Sets a UART device up with the plic initializes its members, and provides a
+ *       reference to an io pointer to communicate to it with
+ */
 int uart_open(struct io ** ioptr, void * aux) {
     struct uart_device * const uart = aux;
 
@@ -196,11 +204,14 @@ int uart_open(struct io ** ioptr, void * aux) {
     return 0;
 }
 
-//Inputs: struct io * io - A pointer to the io of a UART to close
-//Ouptuts: None
-//Description: Get the UART pointer from the io pointer, disable IER on the UART, 
-// assuming that the refcount of the UART is 0
-//Side Effects: Disables interrupts from the UART and unregisters it from the PLIC
+/**
+ * Get the UART pointer from the io pointer, disable IER on the UART,
+ * assuming that the refcount of the UART is 0
+ *
+ * @param io A pointer to the io of a UART to close
+ *
+ * @note Side effects: Disables interrupts from the UART and unregisters it from the PLIC
+ */
 void uart_close(struct io * io) {
     //Use offsetof() to get the UART pointer from the io pointer
     struct uart_device * const uart =
@@ -217,13 +228,18 @@ void uart_close(struct io * io) {
     return;
 }
 
-//Inputs: struct io * io - A pointer to the io of a UART to read from
-//  void * buf - Buffer to write the read value to
-// long bufsz - size of the buffer in bytes
-//Ouptuts: Long representing number of bytes read
-//Description: Get the UART pointer from the io pointer, conditiion wait for non-empty
-// read ring buffer, finally read bits from the read buffer until buffer is full or rbuf it empty
-//Side Effects: Yields thread control in condition wait, reads from the rxbuf
+/**
+ * Get the UART pointer from the io pointer, conditiion wait for non-empty
+ * read ring buffer, finally read bits from the read buffer until buffer is full or rbuf it empty
+ *
+ * @param io A pointer to the io of a UART to read from
+ * @param buf Buffer to write the read value to
+ * @param bufsz size of the buffer in bytes
+ *
+ * @return Long representing number of bytes read
+ *
+ * @note Side effects: Yields thread control in condition wait, reads from the rxbuf
+ */
 long uart_read(struct io * io, void * buf, long bufsz) {
 
   //If the buffer can't hold at least a byte, return
@@ -255,13 +271,18 @@ long uart_read(struct io * io, void * buf, long bufsz) {
   return num;
 }
 
-//Inputs: struct io * io - A pointer to the io of a UART to write to
-//  void * buf - Buffer to read the write values from
-// long len - number of characters to write
-//Ouptuts: Long representing number of bytes written
-//Description: Get the UART pointer from the io pointer, writes to txbuf until all characters
-//  in the buffer pointer are written. Condition waits if txbuf is ever full
-//Side Effects: Yields thread control in condition wait, writes to the txbuf
+/**
+ * Get the UART pointer from the io pointer, writes to txbuf until all characters
+ * in the buffer pointer are written. Condition waits if txbuf is ever full
+ *
+ * @param io A pointer to the io of a UART to write to
+ * @param buf Buffer to read the write values from
+ * @param len number of characters to write
+ *
+ * @return Long representing number of bytes written
+ *
+ * @note Side effects: Yields thread control in condition wait, writes to the txbuf
+ */
 long uart_write(struct io * io, const void * buf, long len) {
   //If the buffer has nothing to write, return
   if(len < 1){
@@ -292,14 +313,17 @@ long uart_write(struct io * io, const void * buf, long len) {
 
 }
 
-//Inputs: int srcno - interrupt source number
-//  void * aux - pointer to UART device originating interrupt
-//Ouptuts: None
-//Description: If DR is high and there is room in the rxbuf, writes into the rxbuf
-//  If THRE is high and the txbuf isn't empty reads from the txbuf
-//  Broadcasts conndition variables when interacting with the ring buffers
-//  Disables IE registers if it can't do anything
-//Side Effects: Interracts with ring buffers, condition variables, and IE registers
+/**
+ * If DR is high and there is room in the rxbuf, writes into the rxbuf
+ * If THRE is high and the txbuf isn't empty reads from the txbuf
+ * Broadcasts conndition variables when interacting with the ring buffers
+ * Disables IE registers if it can't do anything
+ *
+ * @param srcno interrupt source number
+ * @param aux pointer to UART device originating interrupt
+ *
+ * @note Side effects: Interracts with ring buffers, condition variables, and IE registers
+ */
 void uart_isr(int srcno, void * aux) {
   struct uart_device * const uart = aux;
   //If DR is high and rxbuf not full, put char from rbr to rxbuf and broadcast rxbuf not empty

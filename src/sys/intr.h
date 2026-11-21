@@ -1,4 +1,7 @@
-// intr.h - Interrupt management
+/**
+ * @file intr.h
+ * @brief Interrupt management
+ */
 //
 // Copyright (c) 2024-2025 University of Illinois
 // SPDX-License-identifier: NCSA

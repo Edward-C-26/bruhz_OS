@@ -1,4 +1,7 @@
-// heap0.c - Simple, heap memory manager
+/**
+ * @file heap0.c
+ * @brief Simple, heap memory manager
+ */
 //
 // Copyright (c) 2024-2025 University of Illinois
 // SPDX-License-identifier: NCSA

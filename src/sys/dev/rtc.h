@@ -1,4 +1,7 @@
-// rtc.h -  Goldfish RTC driver
+/**
+ * @file rtc.h
+ * @brief Goldfish RTC driver
+ */
 //
 // Copyright (c) 2024-2025 University of Illinois
 // SPDX-License-identifier: NCSA

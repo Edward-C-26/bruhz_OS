@@ -1,4 +1,7 @@
-// plic.h - RISC-V PLIC
+/**
+ * @file plic.h
+ * @brief RISC-V PLIC
+ */
 //
 // Copyright (c) 2024-2025 University of Illinois
 // SPDX-License-identifier: NCSA

@@ -1,4 +1,7 @@
-// process.c - user process
+/**
+ * @file process.c
+ * @brief user process
+ */
 //
 // Copyright (c) 2024-2025 University of Illinois
 // SPDX-License-identifier: NCSA
@@ -64,24 +67,17 @@ char procmgr_initialized = 0;
 // EXPORTED FUNCTION DEFINITIONS
 //
 
-// Inputs:
-//      None
-//
-// Outputs:
-//      None
-//
-// Description:
-//      Initializes process management system. Creates the initial process
-//      structure for main kernel thread running at boot. Associates
-//      the thread with the process structure and initial kernel memory space.
-//      Initializes process's I/O table to be empty. Marks process
-//      manager as initialized. Only called once.
-//
-// Side Effects:
-//      Initializes main_proc structure and proctab array, calls running_thread(),
-//      calls active_mspace() for memory space tag, calls thread_set_process(),
-//      sets initialized flag to 1
-//
+/**
+ * Initializes process management system. Creates the initial process
+ * structure for main kernel thread running at boot. Associates
+ * the thread with the process structure and initial kernel memory space.
+ * Initializes process's I/O table to be empty. Marks process
+ * manager as initialized. Only called once.
+ *
+ * @note Side effects: Initializes main_proc structure and proctab array, calls running_thread(),
+ *       calls active_mspace() for memory space tag, calls thread_set_process(),
+ *       sets initialized flag to 1
+ */
 void procmgr_init(void) {
     assert (memory_initialized && heap_initialized);
     assert (!procmgr_initialized);
@@ -184,20 +180,18 @@ int process_exec(struct io * exeio, int argc, char ** argv) {
     return -EIO; 
 }
 
-// Input:
-//      const struct trap_frame * tfr: Ptr to parent process trap frame at time of fork syscall
-//
-// Output:
-//      int: Child's PID to parent process on success, error code otherwise
-//
-// Description:
-//      Creates a child by allocating resources (process, thread, trap frame copy),
-//      duplicates parent memory space as well as the IO descriptor table, spawns new kernel thread
-//      for child and returns child PID.
-//
-// Side Effects:
-//      Creates new thread and process. Allocates memory. Increments reference counts for shared IO objs.
-//      Clones address space.
+/**
+ * Creates a child by allocating resources (process, thread, trap frame copy),
+ * duplicates parent memory space as well as the IO descriptor table, spawns new kernel thread
+ * for child and returns child PID.
+ *
+ * @param tfr Ptr to parent process trap frame at time of fork syscall
+ *
+ * @return int: Child's PID to parent process on success, error code otherwise
+ *
+ * @note Side effects: Creates new thread and process. Allocates memory. Increments reference counts for shared IO objs.
+ *       Clones address space.
+ */
 int process_fork(const struct trap_frame * tfr) {
     struct process *parent_proc = current_process();
     struct process *child_proc = NULL;
@@ -275,22 +269,15 @@ int process_fork(const struct trap_frame * tfr) {
     return child_pid;
 }
 
-// Inputs:
-//      None
-//
-// Outputs:
-//      None
-//
-// Description:
-//      Cleans up a finished process by reclaiming the resources of the process
-//      Checks that the process is not main and then frees IO objects from the 
-//      io table, and calls thread_exit on the thread associated with 
-//      the process
-//
-// Side Effects:
-//      Closes any io objects in the table of the process, frees process struct
-//      Calls thread_exit()
-//
+/**
+ * Cleans up a finished process by reclaiming the resources of the process
+ * Checks that the process is not main and then frees IO objects from the
+ * io table, and calls thread_exit on the thread associated with
+ * the process
+ *
+ * @note Side effects: Closes any io objects in the table of the process, frees process struct
+ *       Calls thread_exit()
+ */
 void process_exit(void) {
     struct process *proc = current_process();
 
@@ -377,16 +364,13 @@ int build_stack(void * stack, int argc, char ** argv) {
     return stksz;
 }
 
-// Inputs:
-//      struct condition *forked_cv: Ptr to condition variable
-//      struct trap_frame * tfr: Ptr to parent trap frame struct
-//
-// Output:
-//      None
-//
-// Description:
-//      Signals parent process with condition variable that child is ready to proceed,
-//      then prepares to jump to user mode with parent trap frame
+/**
+ * Signals parent process with condition variable that child is ready to proceed,
+ * then prepares to jump to user mode with parent trap frame
+ *
+ * @param forked_cv Ptr to condition variable
+ * @param tfr Ptr to parent trap frame struct
+ */
 void fork_func(struct condition * done, struct trap_frame * tfr) {
     struct thread *child_thread = helper_get_tp();
     struct process *child_proc = current_process();
