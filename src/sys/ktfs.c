@@ -93,6 +93,7 @@ static int modify_bitmap_bit(uint8_t *bitmap_data, uint32_t bit_index, int set_t
 static int find_first_zero_bit(const uint8_t *bitmap_data);
 static int ktfs_set_block_status(uint32_t block_num, int used);
 static int ktfs_set_inode_status(uint16_t inode_num, int used);
+static int ktfs_mark_dir_inodes_used(void);
 static int ktfs_set_data_block_num(struct ktfs_inode *inode, uint16_t inode_num, uint32_t file_block_idx, uint32_t new_data_block_abs);
 static int ktfs_free_inode_blocks(uint16_t inode_num, const struct ktfs_inode *inode);
 
@@ -221,6 +222,14 @@ int ktfs_mount(struct io * io)
                 ktfs_sb.block_count, ktfs_sb.bitmap_block_count,
                 ktfs_sb.inode_block_count, ktfs_sb.root_directory_inode);
         result = -EINVAL;
+        goto cleanup_cache;
+    }
+
+    // images from mkfs_ktfs leave inode flags clear, so mark every inode the
+    // root directory references as in use before the allocator relies on them
+    result = ktfs_mark_dir_inodes_used();
+    if (result != 0) {
+        kprintf("KTFS Error: Failed to mark directory inodes in use (%d).\n", result);
         goto cleanup_cache;
     }
 
@@ -1538,6 +1547,64 @@ static int ktfs_set_inode_status(uint16_t inode_num, int used) {
         if (result != 0) {
             kprintf("KTFS Error: Failed write inode %u.\n", inode_num);
             return result;
+        }
+    }
+
+    return 0;
+}
+
+// Inputs:
+//      None
+//
+// Outputs:
+//      int: 0 on success, error code otherwise
+//
+// Description:
+//      Scans every entry in the root directory and sets KTFS_INODE_FLAG_IN_USE
+//      on the inode it references. Called at mount so that ktfs_find_free_inode
+//      never hands out an inode that already belongs to a file.
+//
+// Side Effects:
+//      Reads root directory blocks via cache, may write inode blocks
+static int ktfs_mark_dir_inodes_used(void) {
+    struct ktfs_inode root_inode;
+    uint16_t found[KTFS_BLKSZ / sizeof(struct ktfs_dir_entry)];
+    uint32_t max_inodes = ktfs_sb.inode_block_count * (KTFS_BLKSZ / sizeof(struct ktfs_inode));
+    int result;
+
+    result = ktfs_read_inode(ktfs_sb.root_directory_inode, &root_inode);
+    if (result != 0)
+        return result;
+
+    for (uint32_t off = 0; off < root_inode.size; off += KTFS_BLKSZ) {
+        uint32_t disk_block_num = 0;
+        void *dir_block_ptr = NULL;
+        int nfound = 0;
+
+        result = ktfs_get_data_block_num(&root_inode, off / KTFS_BLKSZ, &disk_block_num);
+        if (result != 0)
+            return result;
+        if (disk_block_num == 0)
+            continue; // hole in directory data
+
+        result = cache_get_block(ktfs_cache, (unsigned long long)disk_block_num * KTFS_BLKSZ, &dir_block_ptr);
+        if (result != 0 || !dir_block_ptr)
+            return -EIO;
+
+        // collect inode numbers first so no block is held while inodes are written
+        struct ktfs_dir_entry *dentries = dir_block_ptr;
+        for (uint32_t i = 0; i < KTFS_BLKSZ / sizeof(struct ktfs_dir_entry); i++) {
+            if (off + i * sizeof(struct ktfs_dir_entry) >= root_inode.size)
+                break;
+            if (dentries[i].inode != 0 && dentries[i].inode < max_inodes)
+                found[nfound++] = dentries[i].inode;
+        }
+        cache_release_block(ktfs_cache, dir_block_ptr, 0);
+
+        for (int i = 0; i < nfound; i++) {
+            result = ktfs_set_inode_status(found[i], 1);
+            if (result != 0)
+                return result;
         }
     }
 

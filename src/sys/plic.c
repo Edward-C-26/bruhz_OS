@@ -93,8 +93,8 @@ static void plic_disable_all_sources_for_context(uint_fast32_t ctxno);
 void plic_init(void) {
 	int i;
 
-	// Disable all sources by setting priority to 0
-	for (i = 0; i < PLIC_SRC_CNT; i++)
+	// Disable all sources by setting priority to 0 (source 0 does not exist)
+	for (i = 1; i < PLIC_SRC_CNT; i++)
 		plic_set_source_priority(i, 0);
 	
 	// Route all sources to S mode on hart 0 only
@@ -221,11 +221,9 @@ static inline void plic_complete_context_interrupt(uint_fast32_t ctxno, uint_fas
 //Description: Sets all source bits for the context in the PLIC enable table to 1
 //Side Effects: Writes to the enable array for the PLIC
 static void plic_enable_all_sources_for_context(uint_fast32_t ctxno) {
-  //Loops through the bits of the sources for the context in the enable array and sets them to 1
-  for (int i = 0; i < PLIC_SRC_CNT; i++){
-    for(int j = 0; j < 32; j++){
-      PLIC.enable[(i)][j] |= ~(uint32_t)0;
-    }
+  //Loops through the enable words covering all sources for the context and sets them to 1
+  for (int j = 0; j < (PLIC_SRC_CNT+31)/32; j++){
+    PLIC.enable[ctxno][j] = ~(uint32_t)0;
   }
   return;
     
@@ -236,11 +234,9 @@ static void plic_enable_all_sources_for_context(uint_fast32_t ctxno) {
 //Description: Sets all source bits for the context in the PLIC enable table to 0
 //Side Effects: Writes to the enable array for the PLIC
 static void plic_disable_all_sources_for_context(uint_fast32_t ctxno) {
-  //Loops through the bits of the sources for the context in the enable array and sets them to 0
-  for (int i = 0; i < PLIC_SRC_CNT; i++){
-    for(int j = 0; j < 32; j++){
-      PLIC.enable[(i)][j] &= (uint32_t)0;
-    }
+  //Loops through the enable words covering all sources for the context and sets them to 0
+  for (int j = 0; j < (PLIC_SRC_CNT+31)/32; j++){
+    PLIC.enable[ctxno][j] = 0;
   }
   return;
 }

@@ -34,7 +34,7 @@ void main(void) {
     //heap_init(_kimg_end, UMEM_START); 
     uart_attach((void*)UART0_MMIO_BASE, UART0_INTR_SRCNO+0);
     uart_attach((void*)UART1_MMIO_BASE, UART0_INTR_SRCNO+1);
-    uart_attach((void*)UART1_MMIO_BASE, UART0_INTR_SRCNO+2);
+    uart_attach((void*)UART_MMIO_BASE(2), UART0_INTR_SRCNO+2);
     rtc_attach((void*)RTC_MMIO_BASE);
     
     for (i = 0; i < 8; i++) {

@@ -3,3 +3,5 @@
 _*
 *.o
 src/kernel/kernel.elf
+console.log
+qemu.log

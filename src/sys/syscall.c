@@ -202,11 +202,11 @@ int sysexec(int fd, int argc, char ** argv) {
     struct process * proc = current_process();
     //Ensure that fd is valid and contains an io endpoint in the iotab
     if (fd < 0 || fd >= PROCESS_IOMAX || proc->iotab[fd] == NULL) {
-        kprintf("sysexec: Error invalid fd");
+        kprintf("sysexec: Error invalid fd\n");
         return -EBADFD;
     }
     if(argc != 0 && argv == NULL){
-        kprintf("sysexec: bad argv");
+        kprintf("sysexec: bad argv\n");
         return -EBADFD;
     }
 
@@ -277,7 +277,7 @@ int sysprint(const char * msg) {
     //Loop through msg to check if msg is null-terminated, return an error if not
     int res = help_valid_str(msg);
     if(res < 0){
-        kprintf("sysprint: Error name is not NULL-terminated");
+        kprintf("sysprint: Error name is not NULL-terminated\n");
         return -EINVAL;
     }
     kprintf("Thread <%s:%d> %s", thread_name(running_thread()), running_thread(), msg);
@@ -322,14 +322,14 @@ int sysdevopen(int fd, const char * name, int instno) {
     if(fd == -1){
         //Loop through io table and find the first free spot
         for(int i = 0; i < PROCESS_IOMAX; i++){
-            if(!proc->iotab[fd]){
+            if(!proc->iotab[i]){
                 fd = i;
                 break;
             }
         }
         //If no free spot was found, return an error
         if(fd == -1){
-            kprintf("sysdevopen: Error io table full");
+            kprintf("sysdevopen: Error io table full\n");
             return -EMFILE;
         } 
     }
@@ -341,7 +341,7 @@ int sysdevopen(int fd, const char * name, int instno) {
     //Ensure name is a NULL terminated string
     int res = help_valid_str(name);
     if(res < 0){
-        kprintf("sysdevopen: Error name is not NULL-terminated");
+        kprintf("sysdevopen: Error name is not NULL-terminated\n");
         return -EINVAL;
     }
 
@@ -349,12 +349,12 @@ int sysdevopen(int fd, const char * name, int instno) {
     struct io *io;
     int toReturn = open_device(name, instno, &io);
     if (toReturn < 0) {
-        kprintf("sysdevopen: Unsuccesful device open");
+        kprintf("sysdevopen: Unsuccesful device open\n");
         return toReturn;
     }
 
     proc->iotab[fd] = (struct io*)io;
-    return 0;
+    return fd;
 }
 
 /**
@@ -379,7 +379,7 @@ int sysfsopen(int fd, const char * name) {
         }
         //If no free spot was found, return an error
         if(fd == -1){
-            kprintf("sysfsopen: Error io table full");
+            kprintf("sysfsopen: Error io table full\n");
             return -EMFILE;
         } 
     }
@@ -391,7 +391,7 @@ int sysfsopen(int fd, const char * name) {
     //Ensure name is a NULL terminated string
     int res = help_valid_str(name);
     if(res < 0){
-        kprintf("sysfsopen: Error name is not NULL-terminated");
+        kprintf("sysfsopen: Error name is not NULL-terminated\n");
         return -EINVAL;
     }
 
@@ -399,12 +399,12 @@ int sysfsopen(int fd, const char * name) {
     struct io *fsio;
     int toReturn = fsopen(name, &fsio);
     if (toReturn < 0) {
-        kprintf("sysfsopen: Unsuccesful file open");
+        kprintf("sysfsopen: Unsuccesful file open\n");
         return toReturn;
     }
 
     proc->iotab[fd] = (struct io*)fsio;
-    return 0;
+    return fd;
 }
 
 
@@ -445,11 +445,11 @@ long sysread(int fd, void * buf, size_t bufsz) {
     struct process *proc = current_process();
     //Ensure fd and buf are valid
     if (fd < 0 || fd >= PROCESS_IOMAX || proc->iotab[fd] == NULL) {
-        kprintf("sysread: Error bad fd");
+        kprintf("sysread: Error bad fd\n");
         return -EBADFD;
     }
     if (!buf) {
-        kprintf("sysread: Error Null buffer");
+        kprintf("sysread: Error Null buffer\n");
         return -EINVAL;
     }
     if(bufsz == 0){
@@ -464,7 +464,7 @@ long sysread(int fd, void * buf, size_t bufsz) {
     //Buffer ensures that only bufsz char will be transfered
     char * buffer = kmalloc(bufsz);
     if(!buffer){
-        kprintf("sysread: Error read buffer allocation fail");
+        kprintf("sysread: Error read buffer allocation fail\n");
         return -EINVAL;
     }
     */
@@ -475,7 +475,7 @@ long sysread(int fd, void * buf, size_t bufsz) {
         toReturn = ioreadat(io, 0, buf, bufsz);
     }
     if(toReturn < 0){
-        kprintf("sysread: Error io read and readat unsuccesful");
+        kprintf("sysread: Error io read and readat unsuccesful\n");
         //kfree(buffer);
         return -EINVAL;
     }
@@ -484,7 +484,7 @@ long sysread(int fd, void * buf, size_t bufsz) {
     //Copy data from our buffer to the provided buffer
     if(toReturn > 0){
         if(memcpy(buffer, buf, toReturn) == NULL){
-            kprintf("sysread: Error memcpy unsuccesful");
+            kprintf("sysread: Error memcpy unsuccesful\n");
             return -EINVAL;
         }
     }
@@ -506,11 +506,11 @@ long syswrite(int fd, const void * buf, size_t len) {
     struct process *proc = current_process();
     //Ensure fd and buf are valid
     if (fd < 0 || fd >= PROCESS_IOMAX || proc->iotab[fd] == NULL) {
-        kprintf("syswrite: Error bad fd");
+        kprintf("syswrite: Error bad fd\n");
         return -EBADFD;
     }
     if (!buf) {
-        kprintf("syswrite: Error Null buffer");
+        kprintf("syswrite: Error Null buffer\n");
         return -EINVAL;
     }
     if(len == 0){
@@ -525,14 +525,14 @@ long syswrite(int fd, const void * buf, size_t len) {
     //Buffer ensures that only len char will be transfered
     char * buffer = kmalloc(len);
     if(!buffer){
-        kprintf("syswrite: Error write buffer allocation fail");
+        kprintf("syswrite: Error write buffer allocation fail\n");
         return -EINVAL;
     }
     
 
     //Copy data from the provided buffer to our buffer
     if(memcpy(buf, buffer, len) < len){
-        kprintf("syswrite: Error memcpy unsuccesful");
+        kprintf("syswrite: Error memcpy unsuccesful\n");
         return -EINVAL;
     }
     */
@@ -543,7 +543,7 @@ long syswrite(int fd, const void * buf, size_t len) {
         toReturn = iowriteat(io, 0, buf, len);
     }
     if(toReturn <= 0){
-        kprintf("syswrite: Error io write and writeat unsuccesful");
+        kprintf("syswrite: Error io write and writeat unsuccesful\n");
         //kfree(buffer);
         return -EINVAL;
     }
@@ -557,19 +557,19 @@ int sysioctl(int fd, int cmd, void * arg) {
     struct process *proc = current_process();
     //Ensure that fd is valid and return an error if not
     if (fd < 0 || fd >= PROCESS_IOMAX || proc->iotab[fd] == NULL) {
-        kprintf("sysioctl: Error bad fd");
+        kprintf("sysioctl: Error bad fd\n");
         return -EBADFD;
     }
 
     //Return an error if arg is NULL and cmd != GETBLKSZ which would ignore it
     if(arg == NULL && cmd != IOCTL_GETBLKSZ){
-        kprintf("sysioctl: Error NULL arg");
+        kprintf("sysioctl: Error NULL arg\n");
         return -EINVAL;
     }
 
     //Return an ENOTSUP error if cmd is invalid
     if(cmd < IOCTL_GETBLKSZ || cmd > IOCTL_SETPOS || cmd == 1){
-        kprintf("sysioctl: Error unsupported cmd");
+        kprintf("sysioctl: Error unsupported cmd\n");
         return -ENOTSUP;
     }
 
@@ -579,7 +579,7 @@ int sysioctl(int fd, int cmd, void * arg) {
 
     toReturn = ioctl(io, cmd, arg);
     if(toReturn < 0){
-        kprintf("sysioctl: Error unsuccesful iocntl");
+        kprintf("sysioctl: Error unsuccesful iocntl\n");
     }
     return toReturn;
 }
@@ -671,7 +671,7 @@ int syspipe(int * wfdptr, int * rfdptr) {
 int sysfscreate(const char* name) {
     int res = fscreate(name);
     if (res < 0){
-        kprintf("sysfscreate: Error");
+        kprintf("sysfscreate: Error\n");
     }
     return res; 
 }
@@ -694,7 +694,7 @@ int sysfscreate(const char* name) {
 int sysfsdelete(const char* name) {
     int res = fsdelete(name);
     if (res < 0){
-        kprintf("sysfsdelete: Error");
+        kprintf("sysfsdelete: Error\n");
     }
     return res; 
 }
@@ -708,8 +708,9 @@ int sysfsdelete(const char* name) {
 //      int: fd of new reference to duplicated io pointer
 //
 // Description:
-//      Ensures that oldfd is valid and full and new fd is valid and empty
-//      Adds a reference to io ptr in oldref, increments refcnt, and stores it in newref
+//      Ensures that oldfd is valid and full and new fd is valid. If newfd is
+//      already open, it is closed first (dup2 semantics). Adds a reference to
+//      io ptr in oldref, increments refcnt, and stores it in newref
 //
 // Side Effects:
 //      Modifies iotab and increments refcnt of io object
@@ -723,10 +724,18 @@ int sysiodup(int oldfd, int newfd){
     }
 
     //Ensure that new fd is valid and return an error if not
-    if (newfd < 0 || newfd >= PROCESS_IOMAX || proc->iotab[newfd] != NULL) {
-        kprintf("sysiodup: Error bad or full new fd, %d\n", newfd);
+    if (newfd < 0 || newfd >= PROCESS_IOMAX) {
+        kprintf("sysiodup: Error bad new fd, %d\n", newfd);
         return -EBADFD;
     }
+
+    //Duplicating an fd onto itself is a no-op
+    if (oldfd == newfd)
+        return newfd;
+
+    //Close whatever newfd currently refers to before replacing it
+    if (proc->iotab[newfd] != NULL)
+        ioclose(proc->iotab[newfd]);
 
     //Increment the reference count of io ptr in old fd and store new io ptr in new fd
     proc->iotab[newfd] = ioaddref(proc->iotab[oldfd]);

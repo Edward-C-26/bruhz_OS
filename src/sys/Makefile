@@ -2,7 +2,8 @@
 # 
 
 PREFIX=riscv64-unknown-elf-
-QEMU=qemu-system-riscv64
+# Patched QEMU with extra UARTs at 0x10000100 (IRQ 11) and 0x10000200 (IRQ 12)
+QEMU=$(HOME)/qemu-uart/build/qemu-system-riscv64-unsigned
 
 CC=$(PREFIX)gcc
 AS=$(PREFIX)as
@@ -99,6 +100,10 @@ CFLAGS += -fno-common -nostdlib -mno-relax -ffreestanding
 CFLAGS += -fno-asynchronous-unwind-tables -mno-riscv-attribute
 CFLAGS += -I.
 
+# RAM size shared by the kernel (conf.h) and QEMU (-m)
+RAM_SIZE_MB = 128
+CFLAGS += -DRAM_SIZE_MB=$(RAM_SIZE_MB)
+
 #CFLAGS += -DDEBUG -DTRACE # Everything!
 #CFLAGS += -DMEMORY_DEBUG -DMEMORY_TRACE
 #CFLAGS += -DHEAP_DEBUG -DHEAP_TRACE
@@ -121,13 +126,21 @@ QEMUOPTS += -object rng-random,filename=/dev/urandom,id=rng0
 QEMUOPTS += -device virtio-rng-device,rng=rng0
 
 # vioblk device
-QEMUOPTS += -drive file=ktfs.raw,id=blk0,if=none,format=raw,readonly=false
+DISK ?= ktfs.raw
+QEMUOPTS += -drive file=$(DISK),id=blk0,if=none,format=raw,readonly=false
 QEMUOPTS += -device virtio-blk-device,drive=blk0
 
-# serial device
-QEMUOPTS += -serial mon:stdio
-QEMUOPTS += -serial pty
-QEMUOPTS += -serial pty
+# serial devices: UART0 = kernel console, UART1/UART2 = user terminals
+SERIALOPTS = -serial mon:stdio
+SERIALOPTS += -serial pty
+SERIALOPTS += -serial pty
+
+# `make shell`: the user shell (UART1) on this terminal, the kernel console
+# (UART0) in console.log, QEMU guest errors in qemu.log. Ctrl-A X quits.
+SHELL_SERIALOPTS = -monitor none
+SHELL_SERIALOPTS += -serial file:console.log
+SHELL_SERIALOPTS += -serial mon:stdio
+SHELL_SERIALOPTS += -serial pty
 
 all: kernel.elf
 
@@ -135,10 +148,17 @@ kernel.elf: $(OBJS) main.o blob.o
 	$(LD) $(LDFLAGS) -T kernel.ld -o $@ $^
 
 run: kernel.elf
-	$(QEMU) $(QEMUOPTS) -m 128M -d guest_errors,int -kernel $<
+	$(QEMU) $(QEMUOPTS) $(SERIALOPTS) -m $(RAM_SIZE_MB)M -d guest_errors,int -kernel $<
+
+shell: kernel.elf
+	@echo "Booting... shell is on this terminal (Ctrl-A X to quit)."
+	@echo "Kernel messages: tail -f $(CURDIR)/console.log"
+	@$(QEMU) $(QEMUOPTS) $(SHELL_SERIALOPTS) -m $(RAM_SIZE_MB)M \
+		-d guest_errors -D qemu.log -kernel $<
+	@grep -q PANIC console.log && { echo; echo "Kernel panicked:"; grep PANIC console.log; } || true
 
 debug: kernel.elf
-	$(QEMU) $(QEMUOPTS) -m 8M -kernel $< -S -s -d guest_errors,unimp 
+	$(QEMU) $(QEMUOPTS) $(SERIALOPTS) -m $(RAM_SIZE_MB)M -kernel $< -S -s -d guest_errors,unimp 
 
 	
 BLOB_OBJCOPY_FLAGS = \
@@ -157,7 +177,7 @@ kernel_test.elf: $(KTFS_TEST_OBJS) main_ktfs_test.o blob.o
 	$(LD) $(LDFLAGS) -T kernel.ld -o $@ $^
 
 run_test: kernel_test.elf
-	$(QEMU) $(QEMUOPTS) -m 8M -kernel $<
+	$(QEMU) $(QEMUOPTS) $(SERIALOPTS) -m $(RAM_SIZE_MB)M -kernel $<
 
 debug_test: kernel_test.elf
-	$(QEMU) $(QEMUOPTS) -m 8M -kernel $< -S -s
+	$(QEMU) $(QEMUOPTS) $(SERIALOPTS) -m $(RAM_SIZE_MB)M -kernel $< -S -s
