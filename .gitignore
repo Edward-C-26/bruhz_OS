@@ -5,3 +5,10 @@ _*
 src/kernel/kernel.elf
 console.log
 qemu.log
+# QEMU wasm build tree and outputs
+web/qemu/.src/
+web/site/qemu/
+web/site/kernel.elf
+web/site/ktfs.raw
+# Doxygen output
+/docs/
