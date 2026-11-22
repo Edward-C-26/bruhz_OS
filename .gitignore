@@ -9,6 +9,7 @@ qemu.log
 web/qemu/.src/
 web/site/qemu/
 web/site/kernel.elf
-web/site/ktfs.raw
+web/site/ktfs.raw.gz
+web/site/docs/
 # Doxygen output
 /docs/
