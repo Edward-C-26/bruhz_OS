@@ -60,6 +60,10 @@ on. `#N` is the item's number from the code review of 2026-12-21.
 
 ## Extensions
 
+Suggested order once the P0 and P1 fixes are done: shell features and pipes,
+then the file system (shared inodes, write-back cache, VFS, `/dev`), users and
+permissions, networking up to `ping` and then TCP, and the firewall last.
+
 ### P1: small shell features
 
 - [ ] `wc`, then the other filter programs `grep`, `head`, `sort`
@@ -103,8 +107,23 @@ write-back cache.
 6. [ ] `procfs` at `/proc`: `/proc/<pid>/status`, `/proc/meminfo`, which `ps` can read instead of a new syscall
 7. [ ] `tmpfs` at `/tmp`: files kept in memory, gone at reboot
 8. [ ] Crash safety: a write-ahead journal for metadata (inode, bitmap, directory blocks); replay it at mount. Add `ktfs.py check --repair`
-9. [ ] Owners and permissions (uid, gid, mode bits in the inode; `chmod`, `chown`); needs users (see Big projects)
+9. [ ] Owners and permissions in the inode (uid, gid, mode bits); the checks and commands are under "Users and permissions" below
 10. [ ] Tests for each step in `tests/fs.test`, plus a power-cut test: kill QEMU halfway through writes and check the disk with `make fsck`
+
+### P2: users and permissions (Unix-style)
+
+Needs Fix #6 first: while a program can write kernel memory it can also
+change its own uid, so permissions would mean nothing.
+
+1. [ ] Each process has a uid and gid; `fork` copies them, `exec` keeps them. uid 0 is root
+2. [ ] Syscalls `_getuid`, `_setuid` (root only), and a `whoami` program
+3. [ ] Inode fields: owner uid, gid and mode bits (`rwxr-xr-x`), set at create from the process; `ktfs.py` and `make fsck` learn the new fields (format version bump)
+4. [ ] Permission checks in the kernel, not in the filesystem: `open` (read/write), `exec` (x bit), creating or deleting in a folder (w on the folder), `cd` (x on the folder); root skips them
+5. [ ] `chmod` and `chown` (root only), and `ls -l` showing mode, owner and size
+6. [ ] `/etc/passwd` (name, uid, gid, home, shell) and `/etc/group` on the default disk, made by `make disk`
+7. [ ] `login` program: asks for a name and password, checks a hashed password in `/etc/shadow`, then `setuid` and runs the user's shell in their home folder. The first shell becomes `login`
+8. [ ] Standard layout on the default disk: `/bin`, `/etc`, `/home/<user>`, `/tmp` (world-writable), `/dev`
+9. [ ] Tests: a normal user can't read a `600` file, write into `/bin` or run a file without x; root can
 
 ### P3: internet in the shell (virtio-net)
 
@@ -124,12 +143,41 @@ at 10.0.2.3 and the address 10.0.2.15, so no host setup is needed.
 9. [ ] Tests: `ping 10.0.2.2` in a test script; `http` against a `python3 -m http.server` on the host, reached at 10.0.2.2:8000
 10. [ ] Later: DHCP client, a tiny server (`httpd` with `hostfwd` so the host can open it in a browser), networking in the Web OS through a WebSocket relay
 
+### P3: firewall
+
+Needs the network stack above (at least IPv4, step 4; ports need UDP/TCP).
+Build the hooks in from the start: `ip_input()` and `ip_output()` each call
+`fw_check(pkt, direction)`, so the firewall never changes the stack.
+
+1. [ ] Stateless packet filter: an ordered rule list (direction, protocol, address/mask, port range, allow/drop), first match wins, then a default policy; a drop counter per rule
+2. [ ] `fw` shell command: `fw add in drop tcp 23`, `fw list`, `fw del 2`, `fw policy in drop`, through a syscall or a `/proc/firewall` file (root only once users exist)
+3. [ ] Stateful firewall: a connection table (addresses, ports, protocol, TCP state) filled by outgoing packets; with `fw policy in drop`, replies to our own connections still get in. Entries expire on a timer
+4. [ ] Logging: `fw add ... log` prints dropped packets to the kernel console
+5. [ ] Tests: block ICMP and check `ping` fails; block incoming TCP and check `http` (outgoing) still works only with the stateful table
+6. [ ] Later, if ever useful: per-program rules (only `http` may connect), NAT/forwarding between two network cards
+
+### P3: package store (Nix-style, added alongside /bin)
+
+An add-on, not a rewrite: `/bin`, `make disk` and the existing programs stay
+as they are. Extra programs (or newer versions of `/bin` ones) are installed
+read-only in folders named by a hash of their contents, and a profile of
+symlinks picks which ones are active. Versions sit side by side, and an
+install can be rolled back. With no packages installed the OS behaves exactly
+as today. Uses what KTFS v2 already has (folders, long names, symlinks).
+
+1. [ ] Store layout: `/store/<hash>-<name>/bin/<name>` (hash of the file, e.g. the first 12 hex digits of SHA-256); `ktfs.py add --store` can put packages there when building a disk
+2. [ ] Profiles: `/profiles/1`, `/profiles/2`, ... each a folder of symlinks into the store, and `/pkg` a symlink to the current one (profile 0 is empty: plain `/bin` only)
+3. [ ] Shell lookup: try `/pkg/bin/<name>` first, then `/bin/<name>` as today (`src/usr/shell.c:222`), so a package can add a new program or override one in `/bin`; `help` lists both
+4. [ ] Read-only store: a read-only flag in the inode (or a read-only mount once the VFS exists), so nothing in `/store` can change after install
+5. [ ] `pkg` program: `pkg list`, `pkg install <file>` (copy into the store, make a new profile from the current one plus the new link, switch `/pkg`), `pkg remove <name>`, `pkg rollback` (switch `/pkg` back to the previous profile), `pkg gc` (delete store folders no profile uses)
+6. [ ] Tests: install a new program and run it; install a second `cat`, check it is used over `/bin/cat`; roll back and check `/bin/cat` is used again; `/bin` is unchanged throughout
+7. [ ] Not planned: recipes that build packages from source and track dependencies (full Nix), or moving `/bin` itself into the store
+
 ### Big projects (pick one later)
 
 - [ ] A text editor
 - [ ] A graphical display (virtio-gpu)
 - [ ] Multi-core support (the PLIC claim/complete is hardwired to hart 0)
-- [ ] Users and logins (needed for file permissions)
 
 ---
 

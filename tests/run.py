@@ -7,7 +7,7 @@ For each test file a fresh KTFS image is built in a temporary directory (shell,
 trek and the /bin programs, like `make disk`), the kernel is booted with the
 shell on stdin/stdout, and the script is typed in one command at a time,
 waiting for the shell prompt after each one. Afterwards the kernel console must
-not contain PANIC and `ktfs.py check` must find the image clean.
+not contain a PANIC or failed ASSERT and `ktfs.py check` must find the image clean.
 
 Test file format:
   # comment
@@ -30,8 +30,23 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 KERNEL = os.path.join(ROOT, "src/sys/kernel.elf")
 USR_BIN = os.path.join(ROOT, "src/usr/bin")
 KTFS = os.path.join(ROOT, "util/ktfs.py")
-BIN_PROGS = ["ls", "cat", "cp", "mkdir", "rmdir", "rm", "touch", "mv", "ln", "stat", "bigfile"]
+BIN_PROGS = [
+    "ls",
+    "cat",
+    "cp",
+    "mkdir",
+    "rmdir",
+    "rm",
+    "touch",
+    "mv",
+    "ln",
+    "stat",
+    "bigfile",
+]
 PROMPT = re.compile(rb"LUX OS:[^\r\n>]*> $")
+# panic() and assert() print "PANIC file:line: ..." / "ASSERT file:line: failed (...)"
+# (klprintf in src/sys/console.c), then halt.
+KERNEL_HALT = re.compile(r"^(PANIC|ASSERT) \S+:\d+:", re.M)
 BOOT_TIMEOUT = 30
 COMMAND_TIMEOUT = 120
 
@@ -52,7 +67,9 @@ def parse(path):
                 steps.append((cmd.strip(), until[6:] if until else None, [], [], n))
             elif line.startswith("| ") or line.startswith("~ "):
                 if not steps:
-                    raise SystemExit("%s:%d: expectation before any command" % (path, n))
+                    raise SystemExit(
+                        "%s:%d: expectation before any command" % (path, n)
+                    )
                 steps[-1][2 if line[0] == "|" else 3].append(line[2:])
             else:
                 raise SystemExit("%s:%d: cannot parse %r" % (path, n, line))
@@ -64,14 +81,40 @@ class Guest:
 
     def __init__(self, qemu, image, console_log):
         self.proc = subprocess.Popen(
-            [qemu, "-global", "virtio-mmio.force-legacy=false", "-machine", "virt", "-bios", "none",
-             "-nographic", "-m", "128M",
-             "-object", "rng-random,filename=/dev/urandom,id=rng0", "-device", "virtio-rng-device,rng=rng0",
-             "-drive", "file=%s,id=blk0,if=none,format=raw" % image,
-             "-device", "virtio-blk-device,drive=blk0",
-             "-monitor", "none", "-serial", "file:" + console_log, "-serial", "stdio", "-serial", "null",
-             "-kernel", KERNEL],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            [
+                qemu,
+                "-global",
+                "virtio-mmio.force-legacy=false",
+                "-machine",
+                "virt",
+                "-bios",
+                "none",
+                "-nographic",
+                "-m",
+                "128M",
+                "-object",
+                "rng-random,filename=/dev/urandom,id=rng0",
+                "-device",
+                "virtio-rng-device,rng=rng0",
+                "-drive",
+                "file=%s,id=blk0,if=none,format=raw" % image,
+                "-device",
+                "virtio-blk-device,drive=blk0",
+                "-monitor",
+                "none",
+                "-serial",
+                "file:" + console_log,
+                "-serial",
+                "stdio",
+                "-serial",
+                "null",
+                "-kernel",
+                KERNEL,
+            ],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+        )
         self.buf = b""
 
     def read_until(self, test, timeout):
@@ -109,8 +152,11 @@ class Guest:
 def build_image(path, size):
     files = ["%s/shell.elf:/shell.elf" % USR_BIN, "%s/trek_cp2:/trek_cp2" % USR_BIN]
     files += ["%s/%s.elf:/bin/%s" % (USR_BIN, p, p) for p in BIN_PROGS]
-    subprocess.run([sys.executable, KTFS, "mkfs", "-o", path, "--size", size] + files,
-                   check=True, stdout=subprocess.DEVNULL)
+    subprocess.run(
+        [sys.executable, KTFS, "mkfs", "-o", path, "--size", size] + files,
+        check=True,
+        stdout=subprocess.DEVNULL,
+    )
 
 
 def run_test(test_path, qemu, size):
@@ -140,18 +186,26 @@ def run_test(test_path, qemu, size):
                 text = out.decode("utf-8", "replace").replace("\r", "")
                 for e in expected:
                     if e not in text:
-                        failures.append("line %d: '%s' output lacks %r\n%s" % (line, cmd, e, indent(text)))
+                        failures.append(
+                            "line %d: '%s' output lacks %r\n%s"
+                            % (line, cmd, e, indent(text))
+                        )
                 for u in unexpected:
                     if u in text:
-                        failures.append("line %d: '%s' output contains %r\n%s" % (line, cmd, u, indent(text)))
+                        failures.append(
+                            "line %d: '%s' output contains %r\n%s"
+                            % (line, cmd, u, indent(text))
+                        )
         finally:
             guest.stop()
 
         with open(console, errors="replace") as f:
             log = f.read()
-        if "PANIC" in log:
-            failures.append("kernel panicked:\n" + indent(log))
-        check = subprocess.run([sys.executable, KTFS, "check", image], capture_output=True, text=True)
+        if KERNEL_HALT.search(log):
+            failures.append("kernel halted (panic or failed assert):\n" + indent(log))
+        check = subprocess.run(
+            [sys.executable, KTFS, "check", image], capture_output=True, text=True
+        )
         if check.returncode != 0:
             failures.append("image check failed:\n" + indent(check.stdout))
 
@@ -168,7 +222,10 @@ def indent(text):
 
 def main():
     ap = argparse.ArgumentParser(description="Run scripted LUX OS shell tests.")
-    ap.add_argument("--qemu", default=os.path.expanduser("~/qemu-uart/build/qemu-system-riscv64-unsigned"))
+    ap.add_argument(
+        "--qemu",
+        default=os.path.expanduser("~/qemu-uart/build/qemu-system-riscv64-unsigned"),
+    )
     ap.add_argument("--size", default="16M", help="test disk size (default 16M)")
     ap.add_argument("tests", nargs="+")
     args = ap.parse_args()
