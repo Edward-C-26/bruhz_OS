@@ -6,7 +6,7 @@ PROJECT_BRIEF          = "light weight kernel"
 OUTPUT_DIRECTORY       = docs
 CREATE_SUBDIRS         = NO
 
-INPUT                  = src/docs/mainpage.md src/sys src/usr
+INPUT                  = src/docs/mainpage.md src/docs/progress.md src/sys src/usr
 FILE_PATTERNS          = *.c *.h *.md
 RECURSIVE              = YES
 EXCLUDE                = src/usr/bin

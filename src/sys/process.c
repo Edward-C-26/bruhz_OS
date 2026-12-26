@@ -298,13 +298,13 @@ void process_exit(void) {
         kprintf("process_exit: Error with cache flush");
     }
 
-    //Remove process from proctab
-    proctab[proc->tid] = NULL;
-
     //Check if the current process is the main process and panic if so
     if(proc->idx == 0){
         panic("process_exit: Exiting from main process");
     }
+
+    //Remove process from proctab
+    proctab[proc->idx] = NULL;  
 
     //Free the process struct and exit the current thread
     kfree(proc);
