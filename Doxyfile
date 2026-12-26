@@ -1,0 +1,47 @@
+# Doxyfile - API docs for LUMON OS. Build with `make docs` (output: docs/html).
+# Only settings that differ from Doxygen's defaults are listed.
+
+PROJECT_NAME           = "LUMON OS"
+PROJECT_BRIEF          = "RISC-V teaching kernel"
+OUTPUT_DIRECTORY       = docs
+CREATE_SUBDIRS         = NO
+
+INPUT                  = src/docs/mainpage.md src/sys src/usr
+FILE_PATTERNS          = *.c *.h *.md
+RECURSIVE              = YES
+EXCLUDE                = src/usr/bin
+EXCLUDE_PATTERNS       = */main_tests.c */main_ktfs_test.c
+USE_MDFILE_AS_MAINPAGE = src/docs/mainpage.md
+STRIP_FROM_PATH        = src
+
+OPTIMIZE_OUTPUT_FOR_C  = YES
+JAVADOC_AUTOBRIEF      = YES
+MARKDOWN_SUPPORT       = YES
+ALIASES                = "license=@par License^^"
+EXTRACT_ALL            = YES
+EXTRACT_STATIC         = YES
+SOURCE_BROWSER         = YES
+REFERENCED_BY_RELATION = YES
+REFERENCES_RELATION    = YES
+
+# Preprocess so conditional code (#ifdef DEBUG/TRACE) is handled sensibly
+ENABLE_PREPROCESSING   = YES
+MACRO_EXPANSION        = YES
+EXPAND_ONLY_PREDEF     = YES
+PREDEFINED             = "__attribute__(x)="
+
+HAVE_DOT               = YES
+CALL_GRAPH             = YES
+CALLER_GRAPH           = YES
+DOT_IMAGE_FORMAT       = svg
+INTERACTIVE_SVG        = YES
+DOT_GRAPH_MAX_NODES    = 80
+
+GENERATE_HTML          = YES
+GENERATE_LATEX         = NO
+GENERATE_TREEVIEW      = YES
+HTML_COLORSTYLE        = DARK
+
+QUIET                  = YES
+WARN_IF_UNDOCUMENTED   = YES
+WARN_LOGFILE           = docs/warnings.log

@@ -1,0 +1,11 @@
+# Large file (over 16.8 MB) to exercise KTFS triple-indirect blocks.
+# Run with `make test-big` (needs a bigger disk and about a minute).
+$ bigfile write big 18
+| wrote 18874368 bytes
+$ bigfile check big
+| 18874368 bytes OK
+$ ls -l big
+| 18874368
+$ rm big
+$ bigfile write big2 1
+| wrote 1048576 bytes

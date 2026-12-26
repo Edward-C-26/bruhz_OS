@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LUMON OS</title>
+  <meta name="description" content="A RISC-V teaching OS running in your browser on QEMU compiled to WebAssembly.">
+  <!-- Adds COOP/COEP headers on hosts that can't set them (GitHub Pages);
+       QEMU's pthreads need SharedArrayBuffer, which needs cross-origin isolation. -->
+  <script src="coi-serviceworker.min.js"></script>
+  <link rel="stylesheet" href="vendor/xterm.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="bar">
+    <div class="brand">
+      <span class="dot" id="status-dot"></span>
+      <h1>LUMON OS</h1>
+      <span class="status" id="status">Loading…</span>
+    </div>
+    <nav class="actions">
+      <button id="toggle-log" type="button" aria-expanded="false">Kernel log</button>
+      <button id="restart" type="button">Restart</button>
+      <a href="docs/">Docs</a>
+    </nav>
+  </header>
+
+  <main class="layout">
+    <section class="term-wrap" aria-label="Shell terminal">
+      <div id="terminal"></div>
+      <div class="overlay" id="overlay">
+        <div class="overlay-box">
+          <div class="spinner" aria-hidden="true"></div>
+          <p id="overlay-text">Downloading…</p>
+          <progress id="progress" max="1" value="0"></progress>
+        </div>
+      </div>
+    </section>
+
+    <aside class="log" id="log-panel" hidden>
+      <h2>Kernel console (UART0)</h2>
+      <pre id="log"></pre>
+    </aside>
+  </main>
+
+  <footer class="hint">
+    Type <kbd>trek_cp2</kbd> and press Enter to play Super Star Trek. Inside the game, <kbd>xxx</kbd> quits back to the shell.
+    The disk resets on every reload. Everything runs locally in this tab.
+  </footer>
+
+  <script src="vendor/xterm.js"></script>
+  <script src="vendor/addon-fit.js"></script>
+  <script type="module" src="main.js"></script>
+</body>
+</html>

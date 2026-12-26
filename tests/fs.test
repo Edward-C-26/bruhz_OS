@@ -1,0 +1,127 @@
+# KTFS v2 and shell basics. Run with `make test`.
+
+# folders, cd, pwd
+$ mkdir a
+$ cd a
+$ pwd
+| /a
+$ echo hello world > f
+$ cat f
+| hello world
+$ ls -l
+| f
+~ No such
+
+# hard links share an inode and count links
+$ ln f g
+$ stat g
+| Links: 2
+$ rm f
+$ cat g
+| hello world
+$ stat g
+| Links: 1
+
+# symbolic links, relative and absolute, and to a folder
+$ ln -s g s
+$ cat s
+| hello world
+$ ls -l
+| s -> g
+$ ln -s /bin binlink
+$ ls binlink
+| cat
+$ ln -s loop1 loop2
+$ ln -s loop2 loop1
+$ cat loop1
+| Too many levels of symbolic links
+
+# rename and move
+$ mv g h
+$ cat h
+| hello world
+$ cat g
+| No such file or directory
+$ cd ..
+$ mkdir -p d1/d2/d3
+$ mv a/h d1/d2
+$ cat d1/d2/h
+| hello world
+$ mv d1/d2 /moved
+$ ls /moved
+| d3
+| h
+$ cd /moved/d3
+$ cd ..
+$ pwd
+| /moved
+$ cd ../d1
+$ pwd
+| /d1
+$ cd /
+$ mv /moved /moved/d3
+| Invalid argument
+
+# rmdir only removes empty folders
+$ rmdir a
+| Directory not empty
+$ rm a/s a/binlink a/loop1 a/loop2
+$ rmdir a
+$ ls a
+| No such file or directory
+
+# appending and input redirection
+$ echo one > x
+$ echo two >> x
+$ cat < x
+| one
+| two
+
+# long names (up to 61 characters)
+$ touch abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxy
+$ ls
+| abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxy
+$ touch abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz
+| Name too long
+
+# more files than the old 15-file limit
+$ mkdir many
+$ cd many
+$ touch f01 f02 f03 f04 f05 f06 f07 f08 f09 f10 f11 f12 f13 f14 f15
+$ touch f16 f17 f18 f19 f20 f21 f22 f23 f24 f25 f26 f27 f28 f29 f30
+$ ls
+| f30
+~ No free inodes
+$ cd /
+
+# copied programs run, programs are found in the current folder and /bin
+$ cp /bin/ls /tmpls
+$ /tmpls /moved
+| d3
+$ cd /bin
+$ ls -l ls
+| ls
+
+# errors
+$ nosuchcmd
+| command not found
+$ cd nowhere
+| No such file or directory
+$ cd /x
+| Not a directory
+$ mkdir /x
+| File exists
+
+# nested shell, then exit back; exit in the first shell restarts it
+$ cd /
+$ shell.elf
+| Starting LUMON OS shell
+$ exit
+$ exit
+| Starting LUMON OS shell
+
+# the shell still works after the restart
+$ pwd
+| /
+$ ls /bin
+| mkdir

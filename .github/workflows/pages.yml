@@ -1,0 +1,63 @@
+# Build the Web OS (QEMU as WebAssembly + kernel + disk) and the Doxygen docs,
+# then publish both to GitHub Pages: the OS at /, the docs at /docs/.
+name: Deploy Web OS and docs
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      # The wasm build takes a long time; reuse it until the QEMU commit,
+      # patches, xterm-pty version or build script change
+      - name: Cache QEMU (wasm)
+        id: qemu-cache
+        uses: actions/cache@v4
+        with:
+          path: web/site/qemu
+          key: qemu-wasm-${{ hashFiles('web/qemu/QEMU_COMMIT', 'web/qemu/*.patch', 'web/qemu/XTERM_PTY_VERSION', 'web/qemu/build-wasm.sh') }}
+
+      - name: Build QEMU (wasm)
+        if: steps.qemu-cache.outputs.cache-hit != 'true'
+        run: web/qemu/build-wasm.sh
+
+      - name: Install RISC-V toolchain and Doxygen
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-riscv64-unknown-elf doxygen graphviz
+
+      - name: Build docs
+        run: make docs
+
+      - name: Build kernel and site
+        run: |
+          make -C src/sys clean
+          make -C web site
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: web/site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
