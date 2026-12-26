@@ -10,9 +10,10 @@
 #   make fsck     check src/sys/ktfs.raw for consistency
 #   make test     boot a fresh test disk and run tests/fs.test (needs the patched QEMU)
 #   make test-big also write and verify an 18 MB file (triple-indirect blocks)
+#   make test-regress run tests/regress.test: known bugs, expected to fail until fixed
 #   make lint     strict Doxygen check of src/sys: fail on new documentation warnings
 
-.PHONY: kernel run shell web docs clean-docs programs disk fsck test test-big lint
+.PHONY: kernel run shell web docs clean-docs programs disk fsck test test-big test-regress lint
 
 DISK = src/sys/ktfs.raw
 DISK_SIZE = 16M
@@ -62,6 +63,9 @@ test: kernel programs
 
 test-big: kernel programs
 	python3 tests/run.py --size 64M tests/big.test
+
+test-regress: kernel programs
+	python3 tests/run.py tests/regress.test
 
 lint:
 	util/doc-lint.sh

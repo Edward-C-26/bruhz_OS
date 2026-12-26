@@ -1,0 +1,17 @@
+# Known bugs that still fail. Run with `make test-regress`; move each case
+# into fs.test once its fix lands. Only "no crash" is checked for now: what
+# the files should contain depends on how the bug is fixed.
+# run.py stops at the first kernel halt, so later cases run only once the
+# earlier ones pass.
+
+# #2: a file deleted or truncated while it is still open
+$ cd /
+$ echo hello > f
+$ cp f f
+~ No such
+$ cat f
+$ echo abc > a
+$ cat < a > a
+$ cat a
+$ ls
+| a

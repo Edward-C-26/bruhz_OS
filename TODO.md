@@ -5,7 +5,7 @@ features). Each is in priority order; do the fixes in a priority before moving
 on. `#N` is the item's number from the code review of 2026-12-21.
 
 | Priority | Meaning |
-|---|---|
+| --- | --- |
 | **P0** | Crashes the kernel or loses data with normal use |
 | **P1** | Wrong under load, out of memory or with several programs running |
 | **P2** | Edge cases and speed |
@@ -17,9 +17,9 @@ on. `#N` is the item's number from the code review of 2026-12-21.
 
 ### P0: crashes and data loss (do first, in this order)
 
-- [ ] #3 `make test` misses assert failures: `tests/run.py:152` only looks for `PANIC`, so an `ASSERT ... failed` halt shows up as a timeout. Also search for `ASSERT` (do this first so the other fixes are tested properly)
-- [ ] Regression tests: `cp f f`, and a 40-command `cat f` loop (open-file leak, #1)
-- [ ] #2 Deleting a file that is still open hits `ASSERT io.c:218` on the next read/write/close (`cp f f`, `cat < a > a`). `ktfs_release_inode` sets the handle's `intf` to NULL while the seekable wrapper still points at it (`src/sys/ktfs.c:1416`). Fix: keep the inode alive until the last close (see #10), or return `-EBADF` instead of asserting
+- [X] #3 `make test` misses assert failures: `tests/run.py:152` only looks for `PANIC`, so an `ASSERT ... failed` halt shows up as a timeout. Also search for `ASSERT` (do this first so the other fixes are tested properly)
+- [X] Regression tests: a 40-command `cat f` loop in `fs.test` (open-file leak, #1); `cp f f` and `cat < a > a` in `tests/regress.test` (`make test-regress`, fails until #2 is fixed)
+- [ ] #2 Deleting a file that is still open hits `ASSERT io.c:142` on the next read/write/close (`cp f f`, `cat < a > a`). `ktfs_release_inode` sets the handle's `intf` to NULL while the seekable wrapper still points at it (`src/sys/ktfs.c:1416`). Fix: keep the inode alive until the last close (see #10), or return `-EBADF` instead of asserting. When fixed, tighten the expectations in `tests/regress.test` and move it into `fs.test`
 - [ ] #4 `process_exit` frees `proctab[proc->tid]` instead of `proctab[proc->idx]`: it can free a live process's slot, and writes past the 16-entry table when a thread ID is 16 or more (`src/sys/process.c:302`)
 - [ ] #8 `main.c:46` has `result = 1;` right after `open_device("vioblk", ...)`, which discards the error check
 - [ ] #9 `syswait` passes the user's thread ID to `thread_join`, which indexes `thrtab[tid]` with no bounds check (`src/sys/thread.c:366`)

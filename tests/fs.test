@@ -125,3 +125,90 @@ $ pwd
 | /
 $ ls /bin
 | mkdir
+
+# open-file leak (#1): many opens of one file must not run out of handles or heap
+$ cd /
+$ echo leak > leakf
+$ cat leakf
+| leak
+$ cat leakf
+| leak
+$ cat leakf
+| leak
+$ cat leakf
+| leak
+$ cat leakf
+| leak
+$ cat leakf
+| leak
+$ cat leakf
+| leak
+$ cat leakf
+| leak
+$ cat leakf
+| leak
+$ cat leakf
+| leak
+$ cat leakf
+| leak
+$ cat leakf
+| leak
+$ cat leakf
+| leak
+$ cat leakf
+| leak
+$ cat leakf
+| leak
+$ cat leakf
+| leak
+$ cat leakf
+| leak
+$ cat leakf
+| leak
+$ cat leakf
+| leak
+$ cat leakf
+| leak
+$ cat leakf
+| leak
+$ cat leakf
+| leak
+$ cat leakf
+| leak
+$ cat leakf
+| leak
+$ cat leakf
+| leak
+$ cat leakf
+| leak
+$ cat leakf
+| leak
+$ cat leakf
+| leak
+$ cat leakf
+| leak
+$ cat leakf
+| leak
+$ cat leakf
+| leak
+$ cat leakf
+| leak
+$ cat leakf
+| leak
+$ cat leakf
+| leak
+$ cat leakf
+| leak
+$ cat leakf
+| leak
+$ cat leakf
+| leak
+$ cat leakf
+| leak
+$ cat leakf
+| leak
+$ cat leakf
+| leak
+$ rm leakf
+$ ls
+~ leakf
