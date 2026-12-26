@@ -1,4 +1,4 @@
-// main.js - Boot LUMON OS in the browser.
+// main.js - Boot LUX OS in the browser.
 //
 // Loads the kernel and disk image, then starts QEMU (compiled to WebAssembly)
 // with the same machine as `make shell` in src/sys/Makefile:

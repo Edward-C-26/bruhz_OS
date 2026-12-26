@@ -1,6 +1,6 @@
 /**
  * @file shell.c
- * @brief LUMON OS shell
+ * @brief LUX OS shell
  *
  * Reads a command line, splits it into arguments and runs it. Commands are looked
  * up in the current directory first, then in /bin. Supports:
@@ -93,12 +93,12 @@ static void run_shell(void) {
     char cwd[PATH_BUF];
     struct command cmd;
 
-    printf("Starting LUMON OS shell. Type 'help' for commands.\n");
+    printf("Starting LUX OS shell. Type 'help' for commands.\n");
 
     for (;;) {
         if (_fsgetcwd(cwd, sizeof(cwd)) < 0)
             strncpy(cwd, "?", sizeof(cwd));
-        printf("LUMON OS:%s> ", cwd);
+        printf("LUX OS:%s> ", cwd);
         getsn(line, sizeof(line));
 
         if (parse_line(line, &cmd) < 0 || cmd.argc == 0)

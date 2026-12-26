@@ -1,3 +1,8 @@
+/**
+ * @file hello.c
+ * @brief Minimal user program that prints a greeting to its terminal
+ */
+
 #include "io.h"
 
  /*

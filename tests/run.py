@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""run.py - boot LUMON OS headless and run a scripted shell session.
+"""run.py - boot LUX OS headless and run a scripted shell session.
 
 Usage: tests/run.py [--qemu PATH] [--size 16M] TEST_FILE...
 
@@ -31,7 +31,7 @@ KERNEL = os.path.join(ROOT, "src/sys/kernel.elf")
 USR_BIN = os.path.join(ROOT, "src/usr/bin")
 KTFS = os.path.join(ROOT, "util/ktfs.py")
 BIN_PROGS = ["ls", "cat", "cp", "mkdir", "rmdir", "rm", "touch", "mv", "ln", "stat", "bigfile"]
-PROMPT = re.compile(rb"LUMON OS:[^\r\n>]*> $")
+PROMPT = re.compile(rb"LUX OS:[^\r\n>]*> $")
 BOOT_TIMEOUT = 30
 COMMAND_TIMEOUT = 120
 
@@ -167,7 +167,7 @@ def indent(text):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Run scripted LUMON OS shell tests.")
+    ap = argparse.ArgumentParser(description="Run scripted LUX OS shell tests.")
     ap.add_argument("--qemu", default=os.path.expanduser("~/qemu-uart/build/qemu-system-riscv64-unsigned"))
     ap.add_argument("--size", default="16M", help="test disk size (default 16M)")
     ap.add_argument("tests", nargs="+")

@@ -202,7 +202,6 @@ static struct thread idle_thread = {
     .stack_lowest = _idle_stack_lowest,
     .ctx.sp = _idle_stack_anchor,
     .ctx.ra = &_thread_startup,
-    // FIXME your code goes here
     .ctx.s[8] = (uint64_t)&idle_thread_func
 };
 
@@ -265,7 +264,6 @@ int thread_spawn (
     tlinsert(&ready_list, child);
 
 
-    // FIXME your code goes here
 
     //assert(entry != NULL);  MP 3.1 was causing problems with elf load
     //Set return address in context to thread_startup so it can set args and ra
@@ -293,7 +291,6 @@ int thread_spawn (
  * @note Side effects: calls halt functions, running_thread_suspend, and can change children of threads
  */
 void thread_exit(void) {
-    // FIXME your code goes here
 
     //Check if running thread is the main thread, run halt_success() if so
     if(running_thread() == MAIN_TID){
@@ -317,7 +314,6 @@ void thread_yield(void) {
 }
 
 int thread_join(int tid) {
-    // FIXME your code goes here
     //id to be returned
     int rid = 0;
     //If tid is NULL, selects a child of the current thread
@@ -419,7 +415,6 @@ void condition_wait(struct condition * cond) {
 }
 
 void condition_broadcast(struct condition * cond) {
-    // FIXME your code goes here
     int pie;
     
     //Ensure condition pointer is not NULL

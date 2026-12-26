@@ -1,3 +1,8 @@
+/**
+ * @file cache.c
+ * @brief Block cache in front of the block device (64 blocks of 512 bytes)
+ */
+
 #include "cache.h"
 #include "io.h"
 #include "error.h"

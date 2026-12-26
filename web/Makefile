@@ -1,4 +1,4 @@
-# web/Makefile - Build and serve the browser version of LUMON OS.
+# web/Makefile - Build and serve the browser version of LUX OS.
 #
 #   make qemu    build QEMU for WebAssembly (Docker, slow the first time)
 #   make site    build the kernel; copy kernel.elf and a gzipped ktfs.raw into site/

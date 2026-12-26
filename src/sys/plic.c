@@ -120,13 +120,13 @@ extern void plic_disable_source(int irqno) {
 }
 
 extern int plic_claim_interrupt(void) {
-	// FIXME: Hardwired S-mode hart 0
+	// Note: hardwired to S-mode hart 0 (single-hart kernel)
 	trace("%s()", __func__);
 	return plic_claim_context_interrupt(CTX(0,1));
 }
 
 extern void plic_finish_interrupt(int irqno) {
-	// FIXME: Hardwired S-mode hart 0
+	// Note: hardwired to S-mode hart 0 (single-hart kernel)
 	trace("%s(irqno=%d)", __func__, irqno);
 	plic_complete_context_interrupt(CTX(0,1), irqno);
 }

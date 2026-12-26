@@ -1,4 +1,7 @@
-// timer.c
+/**
+ * @file timer.c
+ * @brief Timer interrupt handling and alarms (sleep for a number of ticks)
+ */
 
 #ifdef TIMER_TRACE
 #define TRACE

@@ -1,0 +1,55 @@
+# Documentation warnings each file may still have (util/doc-lint.sh).
+# A file that is not listed may have none. After documenting code,
+# run util/doc-lint.sh --update to lower the numbers.
+# Doxygen 1.18.0, 1088 warnings in total.
+src/sys/assert.c 3
+src/sys/assert.h 4
+src/sys/cache.c 7
+src/sys/cache.h 7
+src/sys/conf.h 37
+src/sys/console.c 13
+src/sys/console.h 14
+src/sys/dev/fbuf.h 9
+src/sys/dev/rtc.c 8
+src/sys/dev/uart.c 46
+src/sys/dev/uart.h 1
+src/sys/dev/vioblk.c 48
+src/sys/dev/viorng.c 18
+src/sys/dev/virtio.c 8
+src/sys/dev/virtio.h 149
+src/sys/device.c 10
+src/sys/device.h 5
+src/sys/elf.c 45
+src/sys/elf.h 1
+src/sys/error.c 1
+src/sys/error.h 24
+src/sys/excp.c 3
+src/sys/fs.h 15
+src/sys/fsinfo.h 12
+src/sys/heap.h 6
+src/sys/heap0.c 16
+src/sys/intr.c 11
+src/sys/intr.h 14
+src/sys/io.c 57
+src/sys/io.h 19
+src/sys/ioimpl.h 12
+src/sys/ktfs.c 28
+src/sys/ktfs.h 44
+src/sys/main.c 3
+src/sys/memory.c 58
+src/sys/memory.h 24
+src/sys/plic.c 19
+src/sys/plic.h 7
+src/sys/process.c 5
+src/sys/process.h 10
+src/sys/riscv.h 53
+src/sys/scnum.h 26
+src/sys/see.h 3
+src/sys/string.c 20
+src/sys/string.h 13
+src/sys/syscall.c 5
+src/sys/thread.c 60
+src/sys/thread.h 24
+src/sys/timer.c 10
+src/sys/timer.h 13
+src/sys/trap.h 40

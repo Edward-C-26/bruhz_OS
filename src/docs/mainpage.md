@@ -1,4 +1,4 @@
-LUMON OS {#mainpage}
+LUX OS {#mainpage}
 ========
 
 A small RISC-V (RV64) teaching kernel that runs on QEMU's `virt` machine.
@@ -8,8 +8,8 @@ filesystem from a virtio block device, and runs a user-mode shell
 
 ## System overview
 
-\dot "LUMON OS architecture: user space, trap path, kernel subsystems, drivers and QEMU hardware"
-digraph lumon {
+\dot "LUX OS architecture: user space, trap path, kernel subsystems, drivers and QEMU hardware"
+digraph lux {
   graph [rankdir=TB, bgcolor="transparent", compound=true, newrank=true,
          nodesep=0.35, ranksep=0.55, fontname="Helvetica", fontsize=13,
          fontcolor="#e5e7eb", labeljust=l, pad=0.2];
@@ -149,7 +149,7 @@ interrupts, dotted arrows are the boot sequence. Boxes link to their source.
 | QEMU | Native, patched with extra UARTs (`web/qemu/build-native.sh`) | Same patch, compiled to WebAssembly (`web/qemu/build-wasm.sh`) |
 | Disk | `src/sys/ktfs.raw`, changes persist | In-memory copy, reset on reload |
 
-At the `LUMON OS:/>` prompt, type `help`. Programs are found in the current
+At the `LUX OS:/>` prompt, type `help`. Programs are found in the current
 directory, then in `/bin` (`ls`, `cat`, `cp`, `mv`, `rm`, `ln`, `mkdir`, `rmdir`,
 `stat`, `touch`). The shell has `cd`, `pwd`, `echo`, `exit` and `>`, `>>`, `<`
 redirection. `trek_cp2` in `/` runs Super Star Trek.

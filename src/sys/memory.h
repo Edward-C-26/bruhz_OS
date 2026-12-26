@@ -1,5 +1,7 @@
-
-
+/**
+ * @file memory.h
+ * @brief Physical page allocator, Sv39 page tables and per-process memory spaces
+ */
 #ifndef _MEMORY_H_
 #define _MEMORY_H_
 

@@ -95,7 +95,6 @@ static void viorng_isr(int irqno, void * aux);
  * @note Side effects: Initializes the virtqueue and the viorng device
  */
 void viorng_attach(volatile struct virtio_mmio_regs * regs, int irqno) {
-    //           FIXME add additional declarations here if needed
 
     virtio_featset_t enabled_features, wanted_features, needed_features;
     int result;
@@ -118,7 +117,6 @@ void viorng_attach(volatile struct virtio_mmio_regs * regs, int irqno) {
         return;
     }
 
-    //           FIXME Finish viorng initialization here! 
 
     //Create io interface for the viorng device
     static const struct iointf viorng_iointf = {

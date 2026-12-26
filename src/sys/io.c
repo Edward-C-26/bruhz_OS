@@ -332,7 +332,6 @@ long memio_writeat (
     unsigned long long pos,
     const void * buf, long len)
 {
-    // FIX ME
     struct memio * const mio = (void*)io - offsetof(struct memio, io);
 
     // don't write if beyond memory size

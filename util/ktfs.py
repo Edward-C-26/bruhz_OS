@@ -2,7 +2,7 @@
 """ktfs.py - build, inspect, edit and check KTFS v2 disk images.
 
 The on-disk format is described in src/sys/ktfs.h; this tool follows the same
-rules as the kernel driver (src/sys/ktfs.c) so images it writes mount in LUMON OS
+rules as the kernel driver (src/sys/ktfs.c) so images it writes mount in LUX OS
 and images the OS modified can be checked here.
 
 Commands:

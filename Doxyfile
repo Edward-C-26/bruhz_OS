@@ -1,7 +1,7 @@
-# Doxyfile - API docs for LUMON OS. Build with `make docs` (output: docs/html).
+# Doxyfile - API docs for LUX OS. Build with `make docs` (output: docs/html).
 # Only settings that differ from Doxygen's defaults are listed.
 
-PROJECT_NAME           = "LUMON OS"
+PROJECT_NAME           = "LUX OS"
 PROJECT_BRIEF          = "RISC-V teaching kernel"
 OUTPUT_DIRECTORY       = docs
 CREATE_SUBDIRS         = NO

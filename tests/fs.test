@@ -115,10 +115,10 @@ $ mkdir /x
 # nested shell, then exit back; exit in the first shell restarts it
 $ cd /
 $ shell.elf
-| Starting LUMON OS shell
+| Starting LUX OS shell
 $ exit
 $ exit
-| Starting LUMON OS shell
+| Starting LUX OS shell
 
 # the shell still works after the restart
 $ pwd

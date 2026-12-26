@@ -1,0 +1,92 @@
+# Build the kernel and programs, boot them in the patched QEMU and run the
+# scripted shell tests; check the Doxygen documentation. Runs on every push and
+# pull request.
+name: CI
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to the same branch goes in a queue
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: false
+  queue: 100
+
+jobs:
+  test:
+    name: Build and test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      QEMU: ${{ github.workspace }}/.qemu-bin/qemu-system-riscv64
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install RISC-V toolchain and QEMU build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-riscv64-unknown-elf \
+            ninja-build pkg-config libglib2.0-dev libpixman-1-dev \
+            python3-venv flex bison
+
+      # Building QEMU takes several minutes; reuse the binary until the
+      # pinned commit, patches or build scripts change
+      - name: Cache patched QEMU
+        id: qemu-cache
+        uses: actions/cache@v4
+        with:
+          path: .qemu-bin
+          key: qemu-native-${{ runner.os }}-${{ hashFiles('web/qemu/QEMU_COMMIT', 'web/qemu/*.patch', 'web/qemu/build-native.sh', 'web/qemu/fetch-qemu.sh') }}
+
+      - name: Build patched QEMU
+        if: steps.qemu-cache.outputs.cache-hit != 'true'
+        run: |
+          web/qemu/build-native.sh "$RUNNER_TEMP/qemu-uart"
+          mkdir -p .qemu-bin
+          cp "$RUNNER_TEMP/qemu-uart/build/qemu-system-riscv64" .qemu-bin/
+
+      - name: Build kernel and programs
+        run: make kernel programs
+
+      - name: Check the default disk image
+        run: make disk
+
+      - name: Run shell tests
+        run: python3 tests/run.py --qemu "$QEMU" tests/fs.test
+
+      - name: Run large-file test (triple-indirect blocks)
+        run: python3 tests/run.py --qemu "$QEMU" --size 64M tests/big.test
+
+  docs:
+    name: Doxygen lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      # Keep in step with the version used for .github/doxygen-baseline.txt
+      DOXYGEN_VERSION: 1.18.0
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache Doxygen
+        id: doxygen-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/doxygen
+          key: doxygen-${{ env.DOXYGEN_VERSION }}
+
+      - name: Install Doxygen
+        if: steps.doxygen-cache.outputs.cache-hit != 'true'
+        run: |
+          curl -fsSL "https://www.doxygen.nl/files/doxygen-$DOXYGEN_VERSION.linux.bin.tar.gz" \
+            | tar xz -C "$RUNNER_TEMP"
+          mkdir -p ~/doxygen
+          cp "$RUNNER_TEMP/doxygen-$DOXYGEN_VERSION/bin/doxygen" ~/doxygen/
+
+      - name: Check documentation
+        run: |
+          export PATH="$HOME/doxygen:$PATH"
+          util/doc-lint.sh

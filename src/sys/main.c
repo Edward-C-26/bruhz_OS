@@ -1,3 +1,8 @@
+/**
+ * @file main.c
+ * @brief Kernel entry point: initialize devices, mount KTFS and start the shell
+ */
+
 #include "conf.h"
 //#include "heap.h"
 #include "console.h"
