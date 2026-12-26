@@ -1,5 +1,5 @@
 /**
- * @file virtio.c
+ * @file virtio.h
  * @brief MMIO-based VirtIO. See end of the file for licenses
  */
 

@@ -1,5 +1,5 @@
 /**
- * @file elf.c
+ * @file elf.h
  * @brief ELF file loader
  */
 

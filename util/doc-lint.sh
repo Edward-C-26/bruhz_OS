@@ -5,9 +5,9 @@
 #
 # Usage: util/doc-lint.sh [--update]
 #
-# 1. Every .c/.h file Doxygen reads must have a /** @file ... */ comment:
-#    without one Doxygen skips the whole file, so none of the checks below
-#    would see it.
+# 1. Every .c/.h file Doxygen reads must have a /** @file ... */ comment
+#    naming that file (or no name): without one Doxygen skips the whole file,
+#    so none of the checks below would see it.
 # 2. Doxygen runs with the repo's Doxyfile, but with EXTRACT_ALL=NO and
 #    WARN_NO_PARAMDOC=YES, so it reports every undocumented function, struct,
 #    macro and parameter, plus broken doc comments (unknown @param names, bad
@@ -34,12 +34,21 @@ fail=0
 # 1. @file comments (same inputs and exclusions as the Doxyfile, minus src/usr)
 missing=$(cd "$root" && git ls-files 'src/sys/*.[ch]' \
     | grep -v -e '/main_tests\.c$' -e '/main_ktfs_test\.c$' \
-    | while read -r f; do grep -q '[@\\]file' "$f" || echo "$f"; done)
+    | while read -r f; do
+        # "@file" alone, or followed by this file's name; a different name
+        # (say "@file elf.c" in elf.h) documents the other file instead
+        name=$(grep -m1 -oE '[@\\]file([[:space:]]+[^[:space:]*]+)?' "$f" | awk '{print $2}' || true)
+        if ! grep -qE '[@\\]file' "$f"; then
+            echo "$f: no /** @file */ comment"
+        elif [ -n "$name" ] && [ "$name" != "$(basename "$f")" ] && [ "$name" != "$f" ]; then
+            echo "$f: says @file $name"
+        fi
+    done)
 if [ -n "$missing" ]; then
-    echo "Files without a /** @file ... */ comment (Doxygen ignores them):"
+    echo "Files Doxygen skips (each needs /** @file <its own name> */):"
     echo "$missing" | sed 's/^/  /'
     if [ -n "${GITHUB_ACTIONS:-}" ]; then
-        echo "$missing" | sed 's/^\(.*\)$/::error file=\1,line=1::Missing \/** @file *\/ comment/'
+        echo "$missing" | sed -E 's/^([^:]+): (.*)$/::error file=\1,line=1::\2/'
     fi
     fail=1
 fi
@@ -57,9 +66,18 @@ fi
     echo "EXCLUDE         += src/usr"
 } > "$out/Doxyfile"
 
+# Doxygen 1.18 on macOS sometimes dies with a bus error; retry when it is
+# killed by a signal (exit status above 128), give up on any other failure
+for try in 1 2 3; do
+    status=0
+    (cd "$root" && doxygen "$out/Doxyfile" >/dev/null 2>"$out/stderr.log") || status=$?
+    [ "$status" -le 128 ] && break
+    echo "doxygen crashed (status $status), retrying" >&2
+done
+if [ "$status" -ne 0 ]; then
+    cat "$out/stderr.log" >&2; exit 1
+fi
 # Doxygen warns about the disabled HTML output on stderr; show anything else
-(cd "$root" && doxygen "$out/Doxyfile" >/dev/null 2>"$out/stderr.log") || {
-    cat "$out/stderr.log" >&2; exit 1; }
 grep -v "No output formats selected" "$out/stderr.log" >&2 || true
 
 # Keep "src/x.c:12: warning: msg" lines. Doxygen also prints
@@ -101,7 +119,7 @@ if grep -q '^over ' "$out/compare.txt"; then
     while read -r _ file count allowed; do
         echo
         echo "$file: $count warnings, $allowed allowed"
-        grep -F -- "$file:" "$out/warnings.txt" | sed 's/^/  /'
+        grep -F -- "$file:" "$out/warnings.txt" | sort -t: -k2,2n | sed 's/^/  /'
         if [ -n "${GITHUB_ACTIONS:-}" ]; then
             echo "::error file=$file::$count documentation warnings, $allowed allowed (see the job log)"
         fi
