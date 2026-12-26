@@ -357,6 +357,9 @@ int thread_join(int tid) {
         //If no exited child detected, return an error
         return-EINVAL;
     }
+    else if (tid >= NTHR || tid < 0) { // if the thread id is not possible
+      return -EINVAL;
+    }
     //If tid not NULL, tries to find if thread tid exists and is a child of the current thread
     else{
         if(thrtab[tid] == NULL){
