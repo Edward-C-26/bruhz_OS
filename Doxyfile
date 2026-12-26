@@ -2,7 +2,7 @@
 # Only settings that differ from Doxygen's defaults are listed.
 
 PROJECT_NAME           = "LUX OS"
-PROJECT_BRIEF          = "RISC-V teaching kernel"
+PROJECT_BRIEF          = "light weight kernel"
 OUTPUT_DIRECTORY       = docs
 CREATE_SUBDIRS         = NO
 
