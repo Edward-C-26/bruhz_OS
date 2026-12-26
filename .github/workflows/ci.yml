@@ -10,11 +10,11 @@ on:
 permissions:
   contents: read
 
-# A newer push to the same branch goes in a queue
+# One run per branch at a time; a newer push waits for the running one to
+# finish (GitHub keeps only the newest waiting run, there is no longer queue)
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: false
-  queue: 100
 
 jobs:
   test:
