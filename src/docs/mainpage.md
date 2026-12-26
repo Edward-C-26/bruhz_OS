@@ -6,6 +6,44 @@ It boots in M-mode, drops to S-mode, sets up Sv39 paging, mounts a KTFS
 filesystem from a virtio block device, and runs a user-mode shell
 (`shell.elf`) that can fork/exec programs from that disk.
 
+## Status {#status}
+
+A summary of `TODO.md` in the repository root, which has the details, the
+file and line of each bug, and the order to work in. `#N` is an item's number
+from the code review of 2026-12-21.
+
+### Implemented
+
+| Area | What works |
+|---|---|
+| Kernel | M-mode boot into S-mode, Sv39 paging, threads, processes with `fork`/`exec`/`wait`, the system calls listed below, virtio block and RNG, UART and RTC drivers |
+| Shell | Own shell (shell.c) with `help`, `echo`, `cd`, `pwd`, `exit` (the first shell restarts), `<`, `>`, `>>`; programs `ls`, `cat`, `rm`, `touch`, `cp`, `mv`, `ln`, `stat`, `mkdir`, `rmdir` in `/bin` |
+| KTFS v2 | Folders, hard and symbolic links, rename, created/modified times, 61-character names, triple-indirect blocks; a file deleted while open stays readable until its last close |
+| Tools | `util/ktfs.py` (mkfs, ls, add, cat, rm, mkdir, check), `make disk`, `make fsck` |
+| Testing | `make test`, `make test-big`, `make test-regress`; a kernel panic or failed assert fails the test; CI builds and tests every push, plus a Doxygen lint (`make lint`) |
+| Web | The OS runs in the browser (QEMU as WebAssembly) on GitHub Pages |
+| Fixed bugs | #1 open-file leak in `ktfs_open`; #2 deleting a file that is still open; #3 `make test` missed failed asserts |
+
+### Not implemented yet
+
+**Fixes**, most urgent first:
+
+| Priority | Open items |
+|---|---|
+| P0: crashes, data loss | #4 `process_exit` frees the wrong process slot; #8 `main.c` discards the vioblk open error; #9 `syswait` does not bounds-check the thread ID; #5 a failed `exec` leaves the process with no memory; #6 system calls trust user pointers; #7 any user-mode fault panics the kernel |
+| P1: several programs, out of memory | #10 each open handle has its own inode copy; #14 `sysread`/`syswrite` retry at offset 0; #15 failed allocations not checked; #16 `process_fork` cleanup on failure; #11 file I/O not safe with two processes at once; #13 pipe bugs; new pages are not zeroed |
+| P2: edge cases, speed | #12 write-through block cache; `elf_load` checks; a race between lookup and inode read in `ktfs_open`; free-block search skips part of the bitmap; `ktfs_mount` error path leaks the cache; `ktfs_stat("/bin/")` name; orphans left by a crash are not freed at mount |
+| P3: cleanup | Enable GitHub Pages; quieter `make run`; stop committing build outputs; dead Makefile parts; rename `trekio`; document old code (shrink the lint baseline) |
+
+**Extensions**, in the suggested order:
+
+| Priority | Planned |
+|---|---|
+| P1 | Shell features (`wc`, `grep`, `head`, `sort`, `clear`, `sleep`, `date`, `random`, exit codes with `&&` and `\|\|`, scripts, line editing and history, a second shell on UART2); pipes (`a \| b`) |
+| P2 | Process features (time slicing, background jobs, `ps`, `kill`, Ctrl-C, copy-on-write `fork`); KTFS v3 (shared in-memory inodes, write-back cache, VFS, `/dev`, `/proc`, `/tmp`, a metadata journal); users and permissions (uid/gid, mode bits, `chmod`, `chown`, `login`) |
+| P3 | Networking over virtio-net (`ping`, `nslookup`, a small `http` client, then TCP and sockets); a firewall; a Nix-style package store beside `/bin` |
+| Later | A text editor, a graphical display (virtio-gpu) or multi-core support |
+
 ## System overview
 
 \dot "LUX OS architecture: user space, trap path, kernel subsystems, drivers and QEMU hardware"
@@ -160,6 +198,7 @@ redirection. `trek_cp2` in `/` runs Super Star Trek.
 | `make fsck` | Check `src/sys/ktfs.raw` for consistency |
 | `make test` | Boot a fresh disk and run the scripted shell tests in `tests/fs.test` |
 | `make test-big` | Write and verify an 18 MB file (KTFS triple-indirect blocks) |
+| `make test-regress` | Run `tests/regress.test`: cases for bugs found in review |
 
 ## KTFS v2 (ktfs.h)
 

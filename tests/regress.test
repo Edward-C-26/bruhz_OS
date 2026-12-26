@@ -1,17 +1,23 @@
-# Known bugs that still fail. Run with `make test-regress`; move each case
-# into fs.test once its fix lands. Only "no crash" is checked for now: what
-# the files should contain depends on how the bug is fixed.
-# run.py stops at the first kernel halt, so later cases run only once the
-# earlier ones pass.
+# Known bugs. Run with `make test-regress`; move each case into fs.test once
+# its fix lands. run.py stops at the first kernel halt, so later cases run only
+# once the earlier ones pass. After the run, `ktfs.py check` must find no
+# leaked inodes, which shows orphans are freed at their last close.
 
-# #2: a file deleted or truncated while it is still open
+# #2: a file deleted while it is still open. The open handle keeps the old
+# inode (an orphan) until it is closed, so both commands keep the old contents.
 $ cd /
 $ echo hello > f
 $ cp f f
 ~ No such
 $ cat f
+| hello
+$ stat f
+| Links: 1
 $ echo abc > a
 $ cat < a > a
 $ cat a
+| abc
 $ ls
 | a
+$ rm f
+$ rm a

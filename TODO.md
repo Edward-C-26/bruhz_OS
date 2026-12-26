@@ -18,8 +18,8 @@ on. `#N` is the item's number from the code review of 2026-12-21.
 ### P0: crashes and data loss (do first, in this order)
 
 - [X] #3 `make test` misses assert failures: `tests/run.py:152` only looks for `PANIC`, so an `ASSERT ... failed` halt shows up as a timeout. Also search for `ASSERT` (do this first so the other fixes are tested properly)
-- [X] Regression tests: a 40-command `cat f` loop in `fs.test` (open-file leak, #1); `cp f f` and `cat < a > a` in `tests/regress.test` (`make test-regress`, fails until #2 is fixed)
-- [ ] #2 Deleting a file that is still open hits `ASSERT io.c:142` on the next read/write/close (`cp f f`, `cat < a > a`). `ktfs_release_inode` sets the handle's `intf` to NULL while the seekable wrapper still points at it (`src/sys/ktfs.c:1416`). Fix: keep the inode alive until the last close (see #10), or return `-EBADF` instead of asserting. When fixed, tighten the expectations in `tests/regress.test` and move it into `fs.test`
+- [X] Regression tests: a 40-command `cat f` loop in `fs.test` (open-file leak, #1); `cp f f` and `cat < a > a` in `tests/regress.test` (`make test-regress`)
+- [X] #2 Deleting a file that is still open hit `ASSERT io.c:142` on the next read/write/close (`cp f f`, `cat < a > a`). Fixed: `ktfs_drop_link` keeps an inode that is still open as an orphan (nlink 0), and the last `ktfs_close` frees it (`ktfs_open_node_count`). Still to do: free orphans left by a crash at mount, and have `ktfs.py check` call them orphans instead of leaks
 - [ ] #4 `process_exit` frees `proctab[proc->tid]` instead of `proctab[proc->idx]`: it can free a live process's slot, and writes past the 16-entry table when a thread ID is 16 or more (`src/sys/process.c:302`)
 - [ ] #8 `main.c:46` has `result = 1;` right after `open_device("vioblk", ...)`, which discards the error check
 - [ ] #9 `syswait` passes the user's thread ID to `thread_join`, which indexes `thrtab[tid]` with no bounds check (`src/sys/thread.c:366`)
@@ -30,7 +30,7 @@ on. `#N` is the item's number from the code review of 2026-12-21.
 
 ### P1: several programs, out of memory
 
-- [ ] #10 Two handles on the same file keep separate inode copies, and separate seekio `end` values. One grows the file, the other writes the old inode back: data lost, blocks leaked. Use one shared in-memory inode per inode number (also fixes #2)
+- [ ] #10 Two handles on the same file keep separate inode copies, and separate seekio `end` values. One grows the file, the other writes the old inode back: data lost, blocks leaked. Use one shared in-memory inode per inode number (then `ktfs_open_node_count` becomes a reference count on it)
 - [ ] #14 `sysread`/`syswrite` retry a failed call as `readat`/`writeat` at offset 0, which can overwrite the start of a file (`src/sys/syscall.c:487`, `:555`). They also turn every error into `-EINVAL`
 - [ ] #15 Out of memory: `alloc_and_map_range` doesn't check for a failed allocation and maps onto physical address 0 (`src/sys/memory.c:517`); unchecked `kmalloc` in `create_cache`, `create_memory_io`, `process_fork` and the vioblk bounce buffer; vioblk leaks the bounce buffer on an I/O error (`src/sys/dev/vioblk.c:443`)
 - [ ] #16 `process_fork` cleanup: if cloning the address space fails, the child thread has already been started with no process, and it waits on a condition variable on the parent's stack; the child reads the parent's trap frame in place, which only works without preemption. Do everything that can fail before `thread_spawn`
@@ -99,7 +99,7 @@ Builds on KTFS v2. Steps 1 and 2 are the P1 fixes #10 and #12; do those
 first, since everything below assumes one in-memory inode per file and a
 write-back cache.
 
-1. [ ] Shared in-memory inode table with reference counts (Fix #10): open handles point at it and keep only their position; a deleted file is freed at the last close (Fix #2)
+1. [ ] Shared in-memory inode table with reference counts (Fix #10): open handles point at it and keep only their position; the orphan count from Fix #2 becomes its reference count
 2. [ ] Write-back block cache (Fix #12) and a `sync` command; flush on exit and shutdown
 3. [ ] Speed: a free-block and free-inode hint in the superblock (no full bitmap scan), and read-ahead of the next block on sequential reads
 4. [ ] VFS layer: a mount table and a `struct fs_ops` (lookup, open, readdir, stat, create, unlink...), so `fsopen` etc. call through it instead of straight into `ktfs_*`
@@ -183,7 +183,7 @@ as today. Uses what KTFS v2 already has (folders, long names, symlinks).
 
 ## Done
 
-- Fixes: #1 open-file leak in `ktfs_open` (refcount starts at 0); `FIXME` comments removed from finished code
+- Fixes: #1 open-file leak in `ktfs_open` (refcount starts at 0); #2 deleting an open file (orphan inodes freed at the last close); #3 `make test` catches failed asserts; `FIXME` comments removed from finished code
 - Foundations: own shell `src/usr/shell.c`; `make disk`; `make test`; `exit` in the first shell restarts it
 - Shell: `help`, `echo`, `ls`, `cat`, `rm`, `touch`, `cp`, `mv`, `ln`, `stat`, `cd`, `pwd`, `<`, `>`, `>>`
 - KTFS v2: `util/ktfs.py` (mkfs, ls, add, cat, rm, mkdir, check), inode count and disk size chosen by mkfs, format version in the superblock, 61-character names, created/modified times, files/folders/symlinks, subdirectories, rename, hard and symbolic links, triple-indirect blocks, `make fsck`, tests

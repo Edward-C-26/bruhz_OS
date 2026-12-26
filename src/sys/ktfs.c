@@ -118,6 +118,7 @@ static int ktfs_lookup(const char *path, int follow_last, uint16_t *inode_num_ou
 static int ktfs_lookup_parent(const char *path, uint16_t *parent_num_out, char *name_out);
 static void ktfs_fill_info(uint16_t inode_num, const struct ktfs_inode *inode, const char *name, struct fsinfo *info);
 static int ktfs_set_block_status(uint32_t block_num, int used);
+static int ktfs_open_node_count(uint16_t inode_num);
 
 // IO interace declaration
 static const struct iointf ktfs_file_iointf = {
@@ -863,7 +864,8 @@ int ktfs_open(const char * name, struct io ** ioptr) {
 
 /**
  * Releases resources associated with an open KTFS file instance by
- * marking the corresponding slot in ktfs_open_files array as free
+ * marking the corresponding slot in ktfs_open_files array as free. If this was
+ * the last open instance of an orphan (deleted while open), frees the inode.
  *
  * @param io Pointer to the I/O endpoint structure being closed
  *
@@ -897,6 +899,17 @@ void ktfs_close(struct io* io)
 
     // mark slot as free and prevent use after close
     kf->flags &= ~KTFS_FILE_IN_USE;
+
+    // last close of an orphan (deleted while open): free it now. Read the inode
+    // from disk, since kf->inode may hold an old nlink
+    struct ktfs_inode inode;
+    if (ktfs_open_node_count(kf->inode_num) == 0
+        && ktfs_read_inode(kf->inode_num, &inode) == 0
+        && (inode.flags & KTFS_INODE_FLAG_IN_USE) && inode.nlink == 0) {
+        ktfs_release_inode(kf->inode_num, &inode);
+        cache_flush(ktfs_cache);
+    }
+
     kf->io.intf = NULL;
 
     lock_release(&ktfs_global_lock);
@@ -1438,7 +1451,8 @@ static int ktfs_release_inode(uint16_t inode_num, struct ktfs_inode *inode) {
 
 /**
  * Removes one link from an inode: decrements nlink and frees the inode when no
- * directory entry names it any more.
+ * directory entry names it any more and it is not open. If it is still open it
+ * is kept as an orphan (nlink 0) and freed by the last ktfs_close().
  *
  * @param inode_num Inode number
  *
@@ -1450,9 +1464,11 @@ static int ktfs_drop_link(uint16_t inode_num) {
     struct ktfs_inode inode;
     int result = ktfs_read_inode(inode_num, &inode);
     if (result != 0) return result;
+    if (inode.nlink == 0) return -EINVAL; // nothing names it: corrupt disk
 
-    if (inode.nlink > 1) {
-        inode.nlink--;
+    inode.nlink--;
+    if (inode.nlink > 0 || ktfs_open_node_count(inode_num) > 0) {
+        // still named elsewhere, or an orphan freed by the last ktfs_close
         return ktfs_write_inode(inode_num, &inode);
     }
     return ktfs_release_inode(inode_num, &inode);
@@ -1884,7 +1900,8 @@ int ktfs_create(const char *name) {
 
 /**
  * Removes a name for a file or symbolic link. The inode and its blocks are freed
- * once no directory entry names it (nlink reaches 0); open instances are closed then.
+ * once no directory entry names it (nlink reaches 0) and the last open instance is
+ * closed; until then open instances keep reading and writing it.
  *
  * @param name Absolute path of the file (a symlink itself is removed, not its target)
  *
@@ -2547,4 +2564,26 @@ int ktfs_flush(void) {
         kprintf("KTFS Error: Cache flush operation failed (%d).\n", result);
     }
     return result;
+}
+
+/**
+ * Counts the open instances of an inode: slots in ktfs_open_files that are in
+ * use and refer to inode_num. Each ktfs_open() takes its own slot, so this is
+ * the number of opens not yet closed.
+ *
+ * @param inode_num Inode number to look for
+ *
+ * @return int: Number of open instances of the inode (0 if it is not open)
+ *
+ * @note Call with ktfs_global_lock held, so slots are not taken or freed meanwhile
+ */
+static int ktfs_open_node_count(uint16_t inode_num) {
+    int count = 0;
+
+    for (int i = 0; i < KTFS_MAX_OPEN_FILES; i++) {
+        const struct ktfs_file *kf = &ktfs_open_files[i];
+        if ((kf->flags & KTFS_FILE_IN_USE) && kf->inode_num == inode_num)
+            count++;
+    }
+    return count;
 }
