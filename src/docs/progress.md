@@ -30,7 +30,7 @@ the result.
 - [X] Regression tests: a 40-command `cat f` loop in `fs.test` (open-file leak, #1); `cp f f` and `cat < a > a` in `tests/regress.test` (`make test-regress`)
 - [X] #2 Deleting a file that is still open hit `ASSERT io.c:142` on the next read/write/close (`cp f f`, `cat < a > a`). Fixed: `ktfs_drop_link` keeps an inode that is still open as an orphan (nlink 0), and the last `ktfs_close` frees it (`ktfs_open_node_count`). Still to do: free orphans left by a crash at mount, and have `ktfs.py check` call them orphans instead of leaks
 - [X] #4 `process_exit` freed `proctab[proc->tid]` instead of `proctab[proc->idx]`: it could free a live process's slot, and wrote past the 16-entry table when a thread ID was 16 or more. Fixed: it clears `proctab[proc->idx]`, after the main-process check (`src/sys/process.c`)
-- [ ] #8 `main.c:46` has `result = 1;` right after `open_device("vioblk", ...)`, which discards the error check
+- [x] #8 `main.c:46` has `result = 1;` right after `open_device("vioblk", ...)`, which discards the error check
 - [ ] #9 `syswait` passes the user's thread ID to `thread_join`, which indexes `thrtab[tid]` with no bounds check (`src/sys/thread.c:366`)
 - [ ] #5 A failed `exec` leaves the process with no memory: the address space is freed before `elf_load` (`src/sys/process.c:128`). Load first, or exit on failure. Also close `exeio` after loading
 - [ ] #6 and #7 together, so a bad program can't take down the kernel:
@@ -194,7 +194,7 @@ as today. Uses what KTFS v2 already has (folders, long names, symlinks).
 ## Done {#progress_done}
 
 | Area | What works |
-|---|---|
+| --- | --- |
 | Kernel | M-mode boot into S-mode, Sv39 paging, threads, processes with `fork`/`exec`/`wait`, the system calls listed on the \ref mainpage "main page", virtio block and RNG, UART and RTC drivers |
 | Shell | Own shell (`src/usr/shell.c`) with `help`, `echo`, `cd`, `pwd`, `exit` (the first shell restarts), `<`, `>`, `>>`; programs `ls`, `cat`, `rm`, `touch`, `cp`, `mv`, `ln`, `stat`, `mkdir`, `rmdir` in `/bin` |
 | KTFS v2 | Folders, hard and symbolic links, rename, created/modified times, 61-character names, triple-indirect blocks, inode count and disk size chosen by mkfs, format version in the superblock; a file deleted while open stays readable until its last close |

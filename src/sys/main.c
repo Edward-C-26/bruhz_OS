@@ -48,7 +48,6 @@ void main(void) {
     enable_interrupts();
 
     result = open_device("vioblk", 0, &blkio);
-    result = 1;
     if (result < 0) {
         kprintf("Error: %d\n", result);
         panic("Failed to open vioblk\n");
