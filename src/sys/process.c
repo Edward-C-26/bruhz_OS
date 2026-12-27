@@ -5,6 +5,7 @@
 
 
 
+#include "console.h"
 #ifdef PROCESS_TRACE
 #define TRACE
 #endif
@@ -112,39 +113,58 @@ int process_exec(struct io * exeio, int argc, char ** argv) {
 
     // allocate the new user stack and copy the arguments onto it while argv
     // (which points into the old program's memory) is still mapped
+    // exec owns exeio (sysexec already took it out of iotab), so every path
+    // below must close it exactly once
     user_stack_phys_page = alloc_phys_page();
     if(user_stack_phys_page == NULL) {
         kprintf("process_exec: Error - Failed to allocate physical page for user stack.\n");
+        ioclose(exeio);
         return -ENOMEM;
     }
     stack_size = build_stack(user_stack_phys_page, argc, argv);
     if(stack_size < 0) {
         kprintf("process_exec: Error - build_stack failed.\n");
         free_phys_page(user_stack_phys_page);
+        ioclose(exeio);
         return -ENOMEM;
     }
+
+    //validate elf file before freeing mem space
+    result = elf_checks(exeio);
+    if (result < 0) {
+        kprintf("process_exec: Error: bad elf file\n");
+        free_phys_page(user_stack_phys_page);
+        ioclose(exeio);
+        return result;
+    }
+
+    // POINT OF NO RETURN: the old program's memory is freed below, so there is
+    // no user code left to return an error to. Any failure from here on ends
+    // the process instead of returning.
 
     // prepare mem space
     unmap_and_free_range((void*)UMEM_START_VMA, UMEM_END_VMA - UMEM_START_VMA);
 
-    // load elf executable
+    // load elf executable; elf_load reads every segment into memory, so the
+    // file is no longer needed whether it succeeded or not
     result = elf_load(exeio, proc->mtag, &entry_point, NULL);
+    ioclose(exeio);
     if(result != 0) {
-        kprintf("process_exec: Error - elf_load failed.\n");
+        kprintf("process_exec: Error - elf_load failed (%d), killing process.\n", result);
         free_phys_page(user_stack_phys_page);
-        return result;
+        process_exit();
     }
 
     // map physical page to top of user memory
     uintptr_t user_stack_vma_top = UMEM_END_VMA;
     uintptr_t user_stack_vma_base = user_stack_vma_top - PAGE_SIZE;
-    
+
     // map with user R/W perms
     void* map_result = map_page(user_stack_vma_base, user_stack_phys_page, PTE_U | PTE_W | PTE_R);
     if(map_result == NULL) {
-        kprintf("process_exec: Error - Failed to map user stack page.\n");
+        kprintf("process_exec: Error - Failed to map user stack page, killing process.\n");
         free_phys_page(user_stack_phys_page);
-        return -EIO;
+        process_exit();
     }
 
     // calculate final user stack pointer val

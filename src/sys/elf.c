@@ -102,69 +102,189 @@ struct elf64_phdr {
 
 #define  EM_RISCV   243
 
-// Validates an ELF file, then loads ELF file into memory, returning the start of the entry point through eptr. 
-// An executable file using the ELF file format consists of an ELF header, 
-// followed by a program header table or a section header table, or both. 
-// The ELF header is always at offset zero of the file. 
-// The program header table and the section header table's offset in the file are defined in the ELF header. 
-// The two tables describe the rest of the particularities of the file. 
-int elf_load(struct io * elfio, mtag_t mtag, uintptr_t * eptr, uintptr_t * sptr) {
-    // FIX ME
+// INTERNAL FUNCTION DECLARATIONS
+//
 
-    // verify elf file is valid
-    //  read header struct
+static int elf_read_headers(struct io * elfio, struct elf64_ehdr * ehdr, struct elf64_phdr ** phdrs);
+
+// EXPORTED FUNCTION DEFINITIONS
+//
+
+/**
+ * Checks the ELF header and program headers without mapping anything, so that
+ * process_exec can reject a bad file (and the shell can print the error) while
+ * the old program is still loaded.
+ *
+ * @param elfio The IO object of the executable
+ *
+ * @return int: 0 if the file passes every check elf_load makes before mapping,
+ *         negative error code otherwise (-EBADFMT, -EINVAL, -EIO, -ENOMEM)
+ */
+int elf_checks(struct io * elfio) {
+    struct elf64_ehdr elf_header;
+    struct elf64_phdr *program_headers = NULL;
+
+    int result = elf_read_headers(elfio, &elf_header, &program_headers);
+    if (result == 0)
+        kfree(program_headers);
+    return result;
+}
+
+// Loads a validated ELF file into the active memory space, returning the entry
+// point through eptr. The checks are done by elf_read_headers (the same ones
+// elf_checks runs); what can still fail here is allocation and reading the
+// segment data. On failure all of user memory is unmapped and freed.
+int elf_load(struct io * elfio, mtag_t mtag, uintptr_t * eptr, uintptr_t * sptr) {
     struct elf64_ehdr elf_header;
     struct elf64_phdr *program_headers = NULL;
     long read_result;
-    int result = -EBADFMT;
-    uint64_t segment_start, segment_end;
+    int result;
+
+    result = elf_read_headers(elfio, &elf_header, &program_headers);
+    if (result != 0)
+        return result;
+
+    // loop through the program header table
+    for(int ph_ind=0; ph_ind < elf_header.e_phnum; ph_ind++) {
+        struct elf64_phdr *phdr = &program_headers[ph_ind];
+        if(phdr->p_type != PT_LOAD || phdr->p_memsz == 0)
+            continue;   // not loaded, or empty segment
+
+        if(phdr->p_vaddr % PAGE_SIZE != 0)
+            kprintf("ELF Warning: Segment %d not page aligned.\n", ph_ind);
+
+        // determine mapping flags
+        int map_flags = PTE_U;
+        if(phdr->p_flags & PF_R) map_flags |= PTE_R;
+        if(phdr->p_flags & PF_W) map_flags |= PTE_W;
+        if(phdr->p_flags & PF_X) map_flags |= PTE_X;
+
+        // allocate and map pages for segement
+        size_t map_size = ROUND_UP(phdr->p_memsz, PAGE_SIZE);
+        uintptr_t map_vaddr = ROUND_DOWN(phdr->p_vaddr, PAGE_SIZE);
+        map_size += (phdr->p_vaddr - map_vaddr);    // adjustement if vaddr isn't page aligned
+
+        void *mapped_addr = alloc_and_map_range(map_vaddr, map_size, map_flags);
+        if(mapped_addr == NULL) {
+            kprintf("ELF Error: Failed to allocate memory for segment.\n");
+            result = -ENOMEM;
+            break;
+        }
+
+        // read segment data from file into mapped memory
+        if(phdr->p_filesz > 0) {
+            void *segment_kernel_start = (char*)mapped_addr + (phdr->p_vaddr - map_vaddr);
+            // read into mapped kernel vaddr
+            read_result = ioreadat(elfio, phdr->p_offset, segment_kernel_start, phdr->p_filesz);
+            if(read_result != (long)phdr->p_filesz) {
+                kprintf("ELF Error: Failed to read segment %d data.\n", ph_ind);
+                result = (read_result < 0) ? (int)read_result : -EIO;
+                break;
+            }
+        }
+
+        // zero bss
+        if(phdr->p_memsz > phdr->p_filesz) {
+            uintptr_t bss_start = phdr->p_vaddr + phdr->p_filesz;
+            size_t bss_size = phdr->p_memsz - phdr->p_filesz;
+            void *bss_kernel_start = (char*)mapped_addr + (bss_start - map_vaddr);
+            memset(bss_kernel_start, 0, bss_size);
+        }
+    }
+
+    kfree(program_headers);
+
+    if(result == 0) {
+        *eptr = elf_header.e_entry;
+        if(sptr) *sptr = 0;
+    } else {
+        kprintf("ELF load failed during segment processing.\n");
+        unmap_and_free_range((void*)UMEM_START_VMA, UMEM_END_VMA - UMEM_START_VMA);
+    }
+
+    return result;
+}
+
+// INTERNAL FUNCTION DEFINITIONS
+//
+
+/**
+ * Reads the ELF header and the program header table of elfio and validates
+ * everything elf_load relies on: the header fields, that every PT_LOAD segment
+ * lies inside user memory, that its file data fits inside it and inside the
+ * file, and that the entry point is in user memory.
+ *
+ * An executable file using the ELF file format consists of an ELF header,
+ * followed by a program header table or a section header table, or both.
+ * The ELF header is always at offset zero of the file. The program header
+ * table's offset in the file is given in the ELF header.
+ *
+ * @param elfio The IO object of the executable
+ * @param ehdr Filled with the ELF header
+ * @param phdrs On success, set to a kmalloc'd copy of the program header
+ *        table, which the caller must kfree. Untouched on failure.
+ *
+ * @return int: 0 on success, negative error code otherwise
+ */
+static int elf_read_headers(struct io * elfio, struct elf64_ehdr * ehdr, struct elf64_phdr ** phdrs) {
+    struct elf64_phdr *program_headers = NULL;
+    unsigned long long file_end = 0;
+    int have_file_end;
+    long read_result;
+    int result = 0;
 
     // read and validate elf header
 
     //M: vioblk and memio have no read function, must be readat
-    read_result = ioreadat(elfio, 0, &elf_header, sizeof(elf_header));
-    if (read_result != sizeof(elf_header)) {
+    read_result = ioreadat(elfio, 0, ehdr, sizeof(*ehdr));
+    if (read_result != sizeof(*ehdr)) {
         kprintf("ELF Error: Failed to read ELF header.\n");
-        return (read_result < 0) ? (int)read_result : -EIO;
+        return (read_result < 0) ? (int)read_result : -EBADFMT;
     }
-    
+
     //  validate identification (magic number)
-    if (elf_header.e_ident[0] != 0x7F ||
-        elf_header.e_ident[1] != 'E' ||
-        elf_header.e_ident[2] != 'L' ||
-        elf_header.e_ident[3] != 'F') {
+    if (ehdr->e_ident[0] != 0x7F ||
+        ehdr->e_ident[1] != 'E' ||
+        ehdr->e_ident[2] != 'L' ||
+        ehdr->e_ident[3] != 'F') {
         kprintf("ELF Error: Invalid magic number.\n");
-        return result; // invalid ELF magic number
+        return -EBADFMT;
     }
 
     // validate class
-    if (elf_header.e_ident[EI_CLASS] != ELFCLASS64 ||
-        elf_header.e_ident[EI_DATA] != ELFDATA2LSB ||
-        elf_header.e_ident[EI_VERSION] != EV_CURRENT ||
-        elf_header.e_machine != EM_RISCV) {
+    if (ehdr->e_ident[EI_CLASS] != ELFCLASS64 ||
+        ehdr->e_ident[EI_DATA] != ELFDATA2LSB ||
+        ehdr->e_ident[EI_VERSION] != EV_CURRENT ||
+        ehdr->e_machine != EM_RISCV) {
         kprintf("ELF Error: Invalid class, data, version, or machine.\n");
-        return -EBADFMT; // not a 64 bit ELF file
+        return -EBADFMT; // not a 64 bit RISC-V ELF file
     }
 
     // validate type
-    if(elf_header.e_type != ET_EXEC) {
-        kprintf("ELF Error: Not an executable file type.\n", elf_header.e_type);
+    if(ehdr->e_type != ET_EXEC) {
+        kprintf("ELF Error: Not an executable file type.\n");
         return -EBADFMT;
     }
 
     // validate phdr size and num
-    if(elf_header.e_phentsize != sizeof(struct elf64_phdr)) {
+    if(ehdr->e_phentsize != sizeof(struct elf64_phdr)) {
         kprintf("ELF Error: Invalid program header entry size.\n");
         return -EBADFMT;
     }
 
-    if(elf_header.e_phnum == 0 || elf_header.e_phoff == 0) {
+    if(ehdr->e_phnum == 0 || ehdr->e_phoff == 0) {
         kprintf("ELF Error: No program headers found.\n");
         return -EBADFMT;
     }
 
+    // the entry point must be in user memory
+    if(ehdr->e_entry < UMEM_START_VMA || ehdr->e_entry >= UMEM_END_VMA) {
+        kprintf("ELF Error: Entry point is outside user memory bounds.\n");
+        return -EBADFMT;
+    }
+
     // read program headers
-    size_t ph_table_size = elf_header.e_phnum * sizeof(struct elf64_phdr);
+    size_t ph_table_size = ehdr->e_phnum * sizeof(struct elf64_phdr);
     program_headers = kmalloc(ph_table_size);
     if (program_headers == NULL) {
         kprintf("ELF Error: Failed to allocate memory for program header.\n");
@@ -172,96 +292,53 @@ int elf_load(struct io * elfio, mtag_t mtag, uintptr_t * eptr, uintptr_t * sptr)
     }
 
     // read the program header table
-    read_result = ioreadat(elfio, elf_header.e_phoff, program_headers, elf_header.e_phnum * sizeof(struct elf64_phdr));
+    read_result = ioreadat(elfio, ehdr->e_phoff, program_headers, ph_table_size);
     // verify correct size read
     if (read_result != (long)ph_table_size) {
         kprintf("ELF Error: Failed to read program headers.\n");
         kfree(program_headers);
-        return (read_result < 0) ? (int)read_result : -EIO;
+        return (read_result < 0) ? (int)read_result : -EBADFMT;
     }
 
-    result = 0;
-    // loop through the program header table
-    for(int ph_ind=0; ph_ind < elf_header.e_phnum; ph_ind++) {
+    // file size, if this kind of io can report it, to catch truncated files
+    have_file_end = (ioctl(elfio, IOCTL_GETEND, &file_end) == 0);
+
+    // validate every segment that elf_load will map
+    for(int ph_ind=0; ph_ind < ehdr->e_phnum; ph_ind++) {
         struct elf64_phdr *phdr = &program_headers[ph_ind];
-        if(phdr->p_type == PT_LOAD) {
-            if(phdr->p_memsz == 0) {
-                // skip empty segment
-                continue;
-            }
-            // check if segment in correct memory range
-            segment_start = phdr->p_vaddr;
-            segment_end = phdr->p_vaddr + phdr->p_memsz;
+        if(phdr->p_type != PT_LOAD || phdr->p_memsz == 0)
+            continue;
 
-            if(phdr->p_vaddr % PAGE_SIZE != 0) {
-                kprintf("ELF Warning: Segment %d not page aligned.\n", ph_ind);
-                segment_start = ROUND_DOWN(phdr->p_vaddr, PAGE_SIZE);
-            }
-            if (segment_start < UMEM_START_VMA || segment_end > UMEM_END_VMA || segment_start > segment_end) {
-                result = -EINVAL;
-                break;
-            }
-
-            // determine mapping flags
-            int map_flags = PTE_U;
-            if(phdr->p_flags & PF_R) map_flags |= PTE_R;
-            if(phdr->p_flags & PF_W) map_flags |= PTE_W;
-            if(phdr->p_flags & PF_X) map_flags |= PTE_X;
-
-            // allocate and map pages for segement
-            size_t map_size = ROUND_UP(phdr->p_memsz, PAGE_SIZE);
-            uintptr_t map_vaddr = ROUND_DOWN(phdr->p_vaddr, PAGE_SIZE);
-            map_size += (phdr->p_vaddr - map_vaddr);    // adjustement if vaddr isn't page aligned
-
-            void *mapped_addr = alloc_and_map_range(map_vaddr, map_size, map_flags);
-            //kprintf("Mapped VADDR: %lx, MAPPED PADDR: %lx, SIZE:%lx, FLAGS:%lx\n", map_vaddr, mapped_addr, map_size, map_flags);
-            if(mapped_addr == NULL) {
-                kprintf("ELF Error: Failed to allocate memory for segment.\n");
-                result = -ENOMEM;
-                break;
-            }
-
-            // read segment data from file into mapped memory
-            if(phdr->p_filesz > 0) {
-                void *segment_kernel_start = (char*)mapped_addr + (phdr->p_vaddr - map_vaddr);
-                // read into mapped kernel vaddr
-                read_result = ioreadat(elfio, phdr->p_offset, segment_kernel_start, phdr->p_filesz);
-                if(read_result != (long)phdr->p_filesz) {
-                    kprintf("ELF Error: Failed to read segment %d data.\n", ph_ind);
-                    unmap_and_free_range((void*)map_vaddr, map_size);
-                    result = (read_result < 0) ? (int)read_result : -EIO;
-                    break;
-                }
-            }
-
-            // zero bss
-            if(phdr->p_memsz > phdr->p_filesz) {
-                uintptr_t bss_start = phdr->p_vaddr + phdr->p_filesz;
-                size_t bss_size = phdr->p_memsz - phdr->p_filesz;
-                void *bss_kernel_start = (char*)mapped_addr + (bss_start - map_vaddr);
-                memset(bss_kernel_start, 0, bss_size);
-            }
+        // check if segment in correct memory range (start > end catches wraparound)
+        uint64_t segment_start = ROUND_DOWN(phdr->p_vaddr, PAGE_SIZE);
+        uint64_t segment_end = phdr->p_vaddr + phdr->p_memsz;
+        if (segment_start < UMEM_START_VMA || segment_end > UMEM_END_VMA || segment_start > segment_end) {
+            kprintf("ELF Error: Segment %d is outside user memory.\n", ph_ind);
+            result = -EINVAL;
+            break;
         }
 
+        // the file data is copied into the segment, so it must fit inside it
+        if (phdr->p_filesz > phdr->p_memsz) {
+            kprintf("ELF Error: Segment %d file size is larger than its memory size.\n", ph_ind);
+            result = -EBADFMT;
+            break;
+        }
+
+        // the file data must be inside the file
+        if (have_file_end && phdr->p_filesz > 0 &&
+            (phdr->p_offset > file_end || phdr->p_filesz > file_end - phdr->p_offset)) {
+            kprintf("ELF Error: Segment %d data is past the end of the file.\n", ph_ind);
+            result = -EBADFMT;
+            break;
+        }
     }
 
-    // clean up program_headers
-    if(program_headers) {
+    if (result != 0) {
         kfree(program_headers);
+        return result;
     }
 
-    // success
-    if(result == 0) {
-        if(elf_header.e_entry < UMEM_START_VMA || elf_header.e_entry >= UMEM_END_VMA) {
-            kprintf("ELF Warning: Entry point is outside user memory bounds.\n");
-        }
-
-        *eptr = elf_header.e_entry;
-        if(sptr) *sptr = 0;
-    } else {
-        kprintf("ELF load failed during segment processing.\n");
-        unmap_and_free_range((void*)UMEM_START_VMA, UMEM_END_VMA - UMEM_START_VMA);
-    }
-    
-    return result;
+    *phdrs = program_headers;
+    return 0;
 }
