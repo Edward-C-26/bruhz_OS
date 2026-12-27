@@ -32,7 +32,7 @@ the result.
 - [X] #4 `process_exit` freed `proctab[proc->tid]` instead of `proctab[proc->idx]`: it could free a live process's slot, and wrote past the 16-entry table when a thread ID was 16 or more. Fixed: it clears `proctab[proc->idx]`, after the main-process check (`src/sys/process.c`)
 - [X] #8 `main.c:46` has `result = 1;` right after `open_device("vioblk", ...)`, which discards the error check
 - [X] #9 `syswait` passes the user's thread ID to `thread_join`, which indexes `thrtab[tid]` with no bounds check (`src/sys/thread.c:366`)
-- [ ] #5 A failed `exec` leaves the process with no memory: the address space is freed before `elf_load` (`src/sys/process.c:128`). Load first, or exit on failure. Also close `exeio` after loading
+- [X] #5 A failed `exec` leaves the process with no memory: the address space is freed before `elf_load` (`src/sys/process.c:128`). Load first, or exit on failure. Also close `exeio` after loading
 - [ ] #6 and #7 together, so a bad program can't take down the kernel:
   - [ ] #6 Syscalls trust user pointers (SUM is always on, `src/sys/memory.c:280`): `_read(fd, <kernel address>, n)` overwrites kernel memory, and an unmapped user page makes the kernel fault and panic. Add a `validate_user_range(ptr, len, writable)` check to each syscall
   - [ ] #7 Any user-mode fault except a store page fault panics the whole OS (`src/sys/excp.c:105`). Print the cause and call `process_exit()` instead; keep the panic for kernel-mode faults
