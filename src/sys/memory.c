@@ -136,6 +136,9 @@ static inline struct pte leaf_pte(const void * pp, uint_fast8_t rwxug_flags);
 static inline struct pte ptab_pte(const struct pte * pt, uint_fast8_t g_flag);
 static inline struct pte null_pte(void);
 
+static const struct mregion * mregion_find(uintptr_t vma);
+static int map_lazy_page(uintptr_t vma, int access);
+
 // INTERNAL GLOBAL VARIABLES
 //
 
@@ -476,6 +479,9 @@ void * map_page(uintptr_t vma, void * pp, int rwxug_flags) {
     //Use helper function to find pointer to pte in page table to map pp to
     //Create argument is set to 1 so that page table subtables are created if needed
     struct pte * map_pte = help_ptab_walk(vma, 1);
+    if(map_pte == NULL){
+        return NULL; // no memory for a page-table page
+    }
 
     //If page mapped from kernel: G=1, if mapped from user: U=1
     if(vma < (uintptr_t)RAM_END && (uintptr_t)vma >= 0){
@@ -597,40 +603,36 @@ void free_phys_page(void * pp) {
 }
 
 /**
- * @brief Allocates the passed number of physical pages from the free chunk list.
+ * @brief Allocates the passed number of contiguous physical pages from the free chunk list.
  * 
  * @param cnt: the amount of pages to allocate
- * @return void*: returns the void pointer to the start of the newly allocated pages
+ * @return void*: the first of the pages, or NULL if no free chunk is big enough
  */
 void * alloc_phys_pages(unsigned int cnt) {
+    // The list is sorted by address: take the first chunk that is big enough
+    // (for one page, the head of the list), from its start
     struct page_chunk **prev_ptr = &free_chunk_list;
     struct page_chunk *curr = free_chunk_list;
-    struct page_chunk *best = NULL;
-    struct page_chunk **best_ptr = NULL;
 
-    while (curr != NULL) {
-        if (curr->pagecnt >= cnt && ((best == NULL) || best->pagecnt > curr->pagecnt)) {
-            best = curr;
-            best_ptr = prev_ptr;
-        }
-        prev_ptr = &curr->next; // assign after checking current node
+    if (cnt == 0)
+        return NULL;
+    while (curr != NULL && curr->pagecnt < cnt) {
+        prev_ptr = &curr->next;
         curr = curr->next;
     }
-
-    if (best == NULL) {
+    if (curr == NULL)
         return NULL;
-    }
-    
-    if (best->pagecnt > cnt) {
-        struct page_chunk *remain_chunk = (struct page_chunk *)((char *)best + cnt * PAGE_SIZE);
-        remain_chunk->pagecnt = best->pagecnt - cnt;
-        remain_chunk->next = best->next;
-        *best_ptr = remain_chunk;
-    } else {
-        *best_ptr = best->next;
-    }
 
-    return (void *)best;
+    if (curr->pagecnt > cnt) {
+        // The rest of the chunk stays in the same place in the list
+        struct page_chunk *rest = (struct page_chunk *)((char *)curr + cnt * PAGE_SIZE);
+        rest->pagecnt = curr->pagecnt - cnt;
+        rest->next = curr->next;
+        *prev_ptr = rest;
+    } else {
+        *prev_ptr = curr->next;
+    }
+    return (void *)curr;
 }
 
 /**
@@ -641,36 +643,34 @@ void * alloc_phys_pages(unsigned int cnt) {
  */
 void free_phys_pages(void * pp, unsigned int cnt) {
     struct page_chunk *chk = (struct page_chunk *) pp;
-    chk->pagecnt = cnt;
-    chk->next = NULL;
-
-    struct page_chunk **prev_ptr = &free_chunk_list;
+    struct page_chunk *prev = NULL;
     struct page_chunk *curr = free_chunk_list;
 
-    while (curr && curr->pagecnt < chk->pagecnt) {
-        prev_ptr = &curr->next;
+    if (pp == NULL || cnt == 0)
+        return;
+
+    // Keep the list sorted by address, so chunks next to each other in memory
+    // are next to each other in the list and can be merged back together
+    while (curr != NULL && curr < chk) {
+        prev = curr;
         curr = curr->next;
     }
-
+    chk->pagecnt = cnt;
     chk->next = curr;
-    *prev_ptr = chk;
+    if (prev == NULL)
+        free_chunk_list = chk;
+    else
+        prev->next = chk;
 
-    // merge with previous chunk if adjacent
-    if (prev_ptr != &free_chunk_list) {
-        struct page_chunk *prev_chunk = *prev_ptr;
-        if ((char*)prev_chunk + prev_chunk->pagecnt * PAGE_SIZE == (char*)chk) {
-            prev_chunk->pagecnt += chk->pagecnt;
-            prev_chunk->next = chk->next;
-            chk = prev_chunk;
-        }
+    // merge with the next chunk if it starts where this one ends
+    if (curr != NULL && (char *)chk + chk->pagecnt * PAGE_SIZE == (char *)curr) {
+        chk->pagecnt += curr->pagecnt;
+        chk->next = curr->next;
     }
-
-    // merge with next chunk if adjacent
-    if (chk->next) {
-        if ((char*)chk + chk->pagecnt * PAGE_SIZE == (char*)chk->next) {
-            chk->pagecnt += chk->next->pagecnt;
-            chk->next = chk->next->next;
-        }
+    // merge into the previous chunk if it ends where this one starts
+    if (prev != NULL && (char *)prev + prev->pagecnt * PAGE_SIZE == (char *)chk) {
+        prev->pagecnt += chk->pagecnt;
+        prev->next = chk->next;
     }
 }
 
@@ -682,7 +682,7 @@ void free_phys_pages(void * pp, unsigned int cnt) {
 unsigned long free_phys_page_count(void) {
     unsigned long num_free_pages = 0;
     struct page_chunk *curr = free_chunk_list;
-    while (curr == NULL) { // while curr still exists
+    while (curr != NULL) { // while curr still exists
         num_free_pages += curr->pagecnt;
         curr = curr->next;
     }
@@ -690,39 +690,164 @@ unsigned long free_phys_page_count(void) {
 }
 
 /**
- * @brief 	Called by handle_umode_exception() in excp.c to handle U mode load 
- *          and store page faults. It returns 1 to indicate the fault has been 
- *          handled (the instruction should be restarted) and 0 to indicate 
- *          that the page fault is fatal and the process should be terminated.
- * 
- * @param tfr: the trap frame that the program entered the function with
- * @param vma: the firtual memory address
- * @return int: returns 0 if the fault is fatal else 1 if not
+ * Finds the region of the current process that contains vma
+ *
+ * @param vma User virtual address
+ *
+ * @return const struct mregion *: the region, or NULL if vma is in none (or
+ *         there is no current process)
  */
-int handle_umode_page_fault(struct trap_frame * tfr, uintptr_t vma) {
-    vma = ROUND_DOWN(vma, PAGE_SIZE);
-    //If the vma is outside of the user range or already allocated, return 0
-    if(vma >= USER_END || vma < USER_START){
-        kprintf("handle_umode_page_fault(): Error, user trying to claim page: %x outside of user memory", vma);
-        return 0;
-    }
-    struct pte * pte_add = help_ptab_walk(vma, 1);
-    if(PTE_VALID(*pte_add)){
-        kprintf("handle_umode_page_fault(): Error, user trying to claim page: %x already claimed", vma);
-        return 0;
-    }
+static const struct mregion * mregion_find(uintptr_t vma) {
+    struct process * proc = current_process();
+    if(proc == NULL)
+        return NULL;
 
-    //VMA is valid, use allocate and map it to carry out lazy allocation
-    void * phys_page = alloc_phys_page();
-    if(phys_page == NULL){
-        kprintf("handle_umode_page_fault(): Error, no pages left");
-        return 0;
+    for(int i = 0; i < proc->mregions.cnt; i++){
+        const struct mregion * r = &proc->mregions.tab[i];
+        if(r->start <= vma && vma < r->end)
+            return r;
     }
-    map_page(vma, phys_page, PTE_U | PTE_R | PTE_W); // map with read write and instruction
-
-    return 1; // trap handled
+    return NULL;
 }
 
+void mregions_reset(void) {
+    struct process * proc = current_process();
+    if(proc != NULL)
+        proc->mregions.cnt = 0;
+}
+
+int mregion_add(uintptr_t start, uintptr_t end, int flags) {
+    struct process * proc = current_process();
+    if(proc == NULL)
+        return -EINVAL;
+
+    start = ROUND_DOWN(start, PAGE_SIZE);
+    end = ROUND_UP(end, PAGE_SIZE);
+    if(start < UMEM_START_VMA || end > UMEM_END_VMA || start >= end)
+        return -EINVAL;
+    if(proc->mregions.cnt >= MREGION_MAX)
+        return -ENOMEM;
+
+    proc->mregions.tab[proc->mregions.cnt++] = (struct mregion){
+        .start = start, .end = end, .flags = flags };
+    return 0;
+}
+
+int handle_user_page_fault(uintptr_t vma, int access) {
+    return map_lazy_page(ROUND_DOWN(vma, PAGE_SIZE), access) == 0;
+}
+
+int validate_user_range(const void * p, size_t len, int writable) {
+    uintptr_t start = (uintptr_t)p;
+    int need = PTE_R | (writable ? PTE_W : 0);
+
+    if(len == 0)
+        return 0;
+    if(start < UMEM_START_VMA || start >= UMEM_END_VMA || len > UMEM_END_VMA - start)
+        return -EFAULT;
+
+    //Walk the regions that cover [start, start+len); regions may be adjacent
+    uintptr_t addr = start;
+    while(addr < start + len){
+        const struct mregion * r = mregion_find(addr);
+        if(r == NULL || (r->flags & need) != need)
+            return -EFAULT;
+        addr = r->end;
+    }
+    return 0;
+}
+
+int fault_in_user_range(const void * p, size_t len, int writable) {
+    if(len == 0)
+        return 0;
+
+    //No overflow: the range passed validate_user_range
+    uintptr_t end = (uintptr_t)p + len;
+    for(uintptr_t vma = ROUND_DOWN((uintptr_t)p, PAGE_SIZE); vma < end; vma += PAGE_SIZE){
+        struct pte * pte = help_ptab_walk(vma, 0);
+        if(pte != NULL && PTE_VALID(*pte))
+            continue;   //Present, with its region's permissions
+        int res = map_lazy_page(vma, writable ? PTE_W : PTE_R);
+        if(res < 0)
+            return res;
+    }
+    return 0;
+}
+
+int prepare_user_range(const void * p, size_t len, int writable) {
+    int res = validate_user_range(p, len, writable);
+    if(res == 0)
+        res = fault_in_user_range(p, len, writable);
+    return res;
+}
+
+int validate_user_string(const char * s, size_t max) {
+    uintptr_t addr = (uintptr_t)s;
+    uintptr_t region_end = 0;   //End of the readable region addr is in
+    uintptr_t page_end = 0;     //End of the page addr is in, once it is mapped
+
+    for(size_t i = 0; i < max; i++, addr++){
+        //Entering a new region: it must exist and be readable
+        if(addr >= region_end){
+            const struct mregion * r = mregion_find(addr);
+            if(r == NULL || !(r->flags & PTE_R))
+                return -EFAULT;
+            region_end = r->end;
+        }
+        //Entering a new page: map it first if it is an untouched lazy page,
+        //so reading it cannot fault (and the caller can use the string later)
+        if(addr >= page_end){
+            int res = fault_in_user_range((const void *)addr, 1, 0);
+            if(res < 0)
+                return res;
+            page_end = ROUND_DOWN(addr, PAGE_SIZE) + PAGE_SIZE;
+        }
+        if(*(const char *)addr == '\0')
+            return 0;
+    }
+    return -EINVAL;
+}
+
+/**
+ * Maps a zeroed page at vma if it is in a lazy region of the current process
+ * that allows access and is not mapped yet
+ *
+ * @param vma Page-aligned user address
+ * @param access PTE_R, PTE_W or PTE_X: the access that needs the page
+ *
+ * @return int: 0 if the page was mapped, -EFAULT if the process may not use
+ *         vma this way (no region, not lazy, access not allowed, or the page is
+ *         already mapped so this is a permission fault), -ENOMEM if no physical
+ *         page (or page-table page) is free
+ */
+static int map_lazy_page(uintptr_t vma, int access) {
+    //Only addresses in a lazy region that allows this access get a page
+    const struct mregion * r = mregion_find(vma);
+    if(r == NULL){
+        kprintf("page fault: %p is outside the process's memory\n", (void *)vma);
+        return -EFAULT;
+    }
+    if(!(r->flags & MREGION_LAZY) || !(r->flags & access))
+        return -EFAULT;   //A permission fault (e.g. a store to code)
+
+    //Already mapped: the fault was about permissions, not a missing page
+    struct pte * pte = help_ptab_walk(vma, 0);
+    if(pte != NULL && PTE_VALID(*pte))
+        return -EFAULT;
+
+    void * phys_page = alloc_phys_page();
+    if(phys_page == NULL){
+        kprintf("page fault: out of memory for %p\n", (void *)vma);
+        return -ENOMEM;
+    }
+    //Zero it, or the process would see whatever the page held before
+    memset(phys_page, 0, PAGE_SIZE);
+    if(map_page(vma, phys_page, r->flags & (PTE_R | PTE_W | PTE_X)) == NULL){
+        free_phys_page(phys_page);
+        return -ENOMEM;   //No page for a page table
+    }
+    return 0;
+}
 
 mtag_t active_space_mtag(void) {
     return csrr_satp();

@@ -212,3 +212,35 @@ $ cat leakf
 $ rm leakf
 $ ls
 ~ leakf
+
+# #6: system calls given bad pointers (kernel memory, unmapped pages, the
+# program's own code) return an error instead of crashing the kernel
+$ badptr
+| badptr: done, 0 failed
+~ FAIL
+$ ls /
+| bin
+
+# #6 follow-up: memory regions. Heap and stack pages appear (zeroed) on first
+# use, a 192 MB read works on a 128 MB machine, fork copies memory, and exec
+# refuses ELF files that break the layout while the old program keeps running
+$ memtest
+| memtest: system calls return -ENOMEM when memory runs out
+| memtest: done, 0 failed
+~ FAIL
+$ ls /
+| bin
+~ badelf
+~ heapout
+
+# #7 a fault in a user program kills only that program: each case runs in a
+# child that does something illegal, the kernel kills it (the reason goes to
+# the kernel console log, which this harness only checks for PANIC) and crash,
+# the parent, goes on. A child that survives prints FAIL. The stack overflow
+# runs 20 times (20 x 8 MB is more than the 128 MB of RAM), so a killed
+# process's memory must be freed
+$ crash
+| crash: done, 0 failed
+~ FAIL
+$ ls /
+| bin

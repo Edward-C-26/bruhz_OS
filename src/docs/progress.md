@@ -33,9 +33,9 @@ the result.
 - [X] #8 `main.c:46` has `result = 1;` right after `open_device("vioblk", ...)`, which discards the error check
 - [X] #9 `syswait` passes the user's thread ID to `thread_join`, which indexes `thrtab[tid]` with no bounds check (`src/sys/thread.c:366`)
 - [X] #5 A failed `exec` leaves the process with no memory: the address space is freed before `elf_load` (`src/sys/process.c:128`). Load first, or exit on failure. Also close `exeio` after loading
-- [ ] #6 and #7 together, so a bad program can't take down the kernel:
-  - [ ] #6 Syscalls trust user pointers (SUM is always on, `src/sys/memory.c:280`): `_read(fd, <kernel address>, n)` overwrites kernel memory, and an unmapped user page makes the kernel fault and panic. Add a `validate_user_range(ptr, len, writable)` check to each syscall
-  - [ ] #7 Any user-mode fault except a store page fault panics the whole OS (`src/sys/excp.c:105`). Print the cause and call `process_exit()` instead; keep the panic for kernel-mode faults
+- [X] #6 and #7 together, so a bad program can't take down the kernel:
+  - [X] #6 Syscalls trusted user pointers (SUM is always on, `src/sys/memory.c:280`): `_read(fd, <kernel address>, n)` overwrote kernel memory, and an unmapped user page made the kernel fault and panic. Fixed: each process has a table of memory regions (program segments from `elf_load`, a lazy heap and a lazy 8 MB stack, set by `exec`, copied by `fork`). Every syscall that takes a pointer checks it against the regions with `validate_user_range` or `validate_user_string` (`src/sys/memory.c`) and returns `-EFAULT`. Heap and stack pages are mapped (zeroed) on first use: by the U-mode fault handler for the program (`handle_user_page_fault`), and by the syscall itself before the kernel touches a buffer (`fault_in_user_range`, or `prepare_user_range` for small buffers; strings as `validate_user_string` scans them; `_read`/`_write` in 64 KB chunks so only the pages the data reaches use RAM). So the kernel never faults on user memory (any S-mode fault panics again), and running out of memory during a syscall returns `-ENOMEM` (or a short count) instead of panicking. This needed the physical page allocator fixed too (see Done). Tested by `badptr` and `memtest` in `fs.test`
+  - [X] #7 Any user-mode fault that was not a heap or stack page used for the first time panicked the whole OS (`src/sys/excp.c`): a store outside the process's regions, a store to code, a bad instruction. Fixed: `handle_umode_exception` prints the cause ("... in U mode: process N killed") and calls `process_exit()`, which closes the files, frees the memory and wakes the parent's `_wait`. Kernel-mode faults still panic, and so does a fault in the main process (the shell), which has nothing to return to. Tested by `crash` in `fs.test` (store to code, load/store outside memory, store to the kernel, jumps into the heap and data, illegal instruction, `ebreak`, and a stack overflow 20 times to show the memory is freed)
 
 ### P1: several programs, out of memory
 
@@ -43,9 +43,10 @@ the result.
 - [ ] #14 `sysread`/`syswrite` retry a failed call as `readat`/`writeat` at offset 0, which can overwrite the start of a file (`src/sys/syscall.c:487`, `:555`). They also turn every error into `-EINVAL`
 - [ ] #15 Out of memory: `alloc_and_map_range` doesn't check for a failed allocation and maps onto physical address 0 (`src/sys/memory.c:517`); unchecked `kmalloc` in `create_cache`, `create_memory_io`, `process_fork` and the vioblk bounce buffer; vioblk leaks the bounce buffer on an I/O error (`src/sys/dev/vioblk.c:443`)
 - [ ] #16 `process_fork` cleanup: if cloning the address space fails, the child thread has already been started with no process, and it waits on a condition variable on the parent's stack; the child reads the parent's trap frame in place, which only works without preemption. Do everything that can fail before `thread_spawn`
+- [ ] #17 Every process that exits or is killed leaks its page tables: `discard_active_mspace` → `reset_active_mspace` → `unmap_and_free_range` frees only the leaf pages, never the L1/L0 tables for user memory or the root table `clone_active_mspace` made (`src/sys/memory.c`). That is a few pages per fork (more for a big heap or stack). Free them when the memory space is discarded
 - [ ] #11 File I/O isn't safe with two processes at once: `readat`/`writeat` take only the per-file lock, the cache returns `-EINVAL` for a block already in use and doesn't reserve a slot before reading on a miss, and `vioblk` has one request structure with no lock
 - [ ] #13 Pipes: `rio_read` uses `offsetof(struct pipe, wio)` instead of `rio` (`src/sys/io.c:627`); it returns -1 instead of 0 at end of file, drops buffered data when the writer closes, blocks until the whole buffer is full, and close never wakes a waiting reader or writer (needed before shell pipes, see Extensions)
-- [ ] New pages are not zeroed (lazy page faults, ELF padding), so a program can see an earlier process's data
+- [ ] ELF segment pages are not fully zeroed (padding before the segment start and after its end), so a program can see an earlier process's data. Lazy heap and stack pages are zeroed since #6
 
 ### P2: edge cases and speed
 
@@ -56,6 +57,7 @@ the result.
 - [ ] `ktfs_mount` error path sets `ktfs_cache = NULL` without freeing the cache
 - [ ] `ktfs_stat("/bin/")` returns the name `"/"`
 - [ ] Orphan inodes left by a crash (open and deleted when the power went) are not freed at mount, and `ktfs.py check` reports them as leaks (follow-up to #2)
+- [ ] #18 A fault in the shell still panics the kernel: `main.c` runs the shell as process 0 (`process_exec` in the main process), and `process_exit` panics for process 0, so #7's kill path cannot be used for it. Start an init process that runs the shell as its child (and restarts it), so the shell can be killed like any other program
 
 ### P3: cleanup
 
@@ -65,6 +67,7 @@ the result.
 - [ ] Remove dead Makefile parts: `T_OBJS` and `kernel_test.elf` in `src/sys/Makefile`; targets for missing sources (`sysArg_test.c`, `testing.c`) in `src/usr/Makefile`
 - [ ] Rename `trekio` in `main.c` (it is the shell's terminal now)
 - [ ] Document old code to shrink `.github/doxygen-baseline.txt` (run `make lint`, then `util/doc-lint.sh --update`)
+- [ ] The Makefiles do not track header dependencies: after changing a header (for example `struct process` in `process.h`) the objects that include it are not rebuilt, and the kernel can run with mismatched structs. Add `-MMD -MP` and include the `.d` files (until then, `make -C src/sys clean` after a header change)
 
 ---
 
@@ -201,4 +204,4 @@ as today. Uses what KTFS v2 already has (folders, long names, symlinks).
 | Tools | `util/ktfs.py` (mkfs, ls, add, cat, rm, mkdir, check), `make disk`, `make fsck` |
 | Testing | `make test`, `make test-big`, `make test-regress`; a kernel panic or failed assert fails the test; CI builds and tests every push (`fs.test`, `big.test`), plus a Doxygen lint (`make lint`) |
 | Web | The OS runs in the browser (QEMU as WebAssembly) on GitHub Pages, with these Doxygen docs (`make docs`) |
-| Fixed bugs | #1 open-file leak in `ktfs_open` (refcount starts at 0); #2 deleting a file that is still open (orphan inodes freed at the last close); #3 `make test` missed failed asserts; #4 `process_exit` freed the wrong process slot; `FIXME` comments removed from finished code |
+| Fixed bugs | #1 open-file leak in `ktfs_open` (refcount starts at 0); #2 deleting a file that is still open (orphan inodes freed at the last close); #3 `make test` missed failed asserts; #4 `process_exit` freed the wrong process slot; #6 system calls trusted user pointers (they now return `-EFAULT`); #7 a fault in a user program panicked the kernel (it now kills the process); the physical page allocator never merged freed pages (its free list was sorted by size, so after a process freed many pages every allocation and free scanned thousands of one-page chunks), and `free_phys_page_count` had its loop condition inverted; `FIXME` comments removed from finished code |

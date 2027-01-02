@@ -5,6 +5,8 @@
         .global _start
         .type   _start, @function
 
+        # Must match USER_HEAP_START_VMA/USER_HEAP_END_VMA in src/sys/conf.h: the
+        # kernel only gives pages to addresses inside the heap and stack regions
         .equ    USER_HEAP_START, 0xE0000000
         .equ    USER_HEAP_END,   0xF0000000
         

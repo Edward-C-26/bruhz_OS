@@ -29,6 +29,7 @@ struct process {
     mtag_t mtag; // memory space
     struct io * iotab[PROCESS_IOMAX]; // IO objects associated with current process
     char cwd[PROCESS_CWD_MAX]; // current working directory (absolute, normalized)
+    struct mregions mregions; ///< User memory the process may use (set by exec, copied by fork)
 };
 
 // EXPORTED FUNCTION DECLARATIONS

@@ -31,7 +31,8 @@ extern const char * error_name(int code) {
         [EEXIST] = "EEXIST",
         [ENOTEMPTY] = "ENOTEMPTY",
         [ENAMETOOLONG] = "ENAMETOOLONG",
-        [ELOOP] = "ELOOP"
+        [ELOOP] = "ELOOP",
+        [EFAULT] = "EFAULT"
     };
 
     const char * name;

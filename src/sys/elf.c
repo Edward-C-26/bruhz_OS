@@ -160,14 +160,21 @@ int elf_load(struct io * elfio, mtag_t mtag, uintptr_t * eptr, uintptr_t * sptr)
         if(phdr->p_flags & PF_X) map_flags |= PTE_X;
 
         // allocate and map pages for segement
-        size_t map_size = ROUND_UP(phdr->p_memsz, PAGE_SIZE);
+        // whole pages from the one holding p_vaddr to the one holding the last
+        // byte (round the end, not the size: an unaligned start can add a page)
         uintptr_t map_vaddr = ROUND_DOWN(phdr->p_vaddr, PAGE_SIZE);
-        map_size += (phdr->p_vaddr - map_vaddr);    // adjustement if vaddr isn't page aligned
+        size_t map_size = ROUND_UP(phdr->p_vaddr + phdr->p_memsz, PAGE_SIZE) - map_vaddr;
 
         void *mapped_addr = alloc_and_map_range(map_vaddr, map_size, map_flags);
         if(mapped_addr == NULL) {
             kprintf("ELF Error: Failed to allocate memory for segment.\n");
             result = -ENOMEM;
+            break;
+        }
+        // the segment is fully mapped here, so its region is not lazy
+        result = mregion_add(map_vaddr, map_vaddr + map_size, map_flags & (PTE_R | PTE_W | PTE_X));
+        if(result != 0) {
+            kprintf("ELF Error: Cannot add a region for segment %d.\n", ph_ind);
             break;
         }
 
@@ -304,19 +311,49 @@ static int elf_read_headers(struct io * elfio, struct elf64_ehdr * ehdr, struct 
     have_file_end = (ioctl(elfio, IOCTL_GETEND, &file_end) == 0);
 
     // validate every segment that elf_load will map
+    int load_cnt = 0;
+    uint64_t seg_start[MREGION_MAX]; // page-rounded ranges of the segments so far
+    uint64_t seg_end[MREGION_MAX];
     for(int ph_ind=0; ph_ind < ehdr->e_phnum; ph_ind++) {
         struct elf64_phdr *phdr = &program_headers[ph_ind];
         if(phdr->p_type != PT_LOAD || phdr->p_memsz == 0)
             continue;
 
-        // check if segment in correct memory range (start > end catches wraparound)
+        // each segment becomes a region; the heap and stack take two more
+        if(++load_cnt > MREGION_MAX - 2) {
+            kprintf("ELF Error: More than %d loadable segments.\n", MREGION_MAX - 2);
+            result = -EBADFMT;
+            break;
+        }
+
+        // segments go below the heap. The end is checked before rounding (so
+        // it cannot wrap or round up to 0) and after, because elf_load maps
+        // whole pages: a segment ending just below the heap must not take
+        // the heap's first page
+        uint64_t data_end = phdr->p_vaddr + phdr->p_memsz;
         uint64_t segment_start = ROUND_DOWN(phdr->p_vaddr, PAGE_SIZE);
-        uint64_t segment_end = phdr->p_vaddr + phdr->p_memsz;
-        if (segment_start < UMEM_START_VMA || segment_end > UMEM_END_VMA || segment_start > segment_end) {
-            kprintf("ELF Error: Segment %d is outside user memory.\n", ph_ind);
+        uint64_t segment_end;
+        if (data_end < phdr->p_vaddr || data_end > USER_HEAP_START_VMA ||
+            segment_start < UMEM_START_VMA ||
+            (segment_end = ROUND_UP(data_end, PAGE_SIZE)) > USER_HEAP_START_VMA) {
+            kprintf("ELF Error: Segment %d is outside program memory.\n", ph_ind);
             result = -EINVAL;
             break;
         }
+
+        // segments must not share a page: each one is mapped with its own
+        // pages and permissions, and becomes its own region
+        for (int j = 0; j < load_cnt - 1; j++) {
+            if (segment_start < seg_end[j] && seg_start[j] < segment_end) {
+                kprintf("ELF Error: Segment %d overlaps an earlier segment.\n", ph_ind);
+                result = -EINVAL;
+                break;
+            }
+        }
+        if (result != 0)
+            break;
+        seg_start[load_cnt - 1] = segment_start;
+        seg_end[load_cnt - 1] = segment_end;
 
         // the file data is copied into the segment, so it must fit inside it
         if (phdr->p_filesz > phdr->p_memsz) {

@@ -29,5 +29,6 @@
 #define ENOTEMPTY  21
 #define ENAMETOOLONG 22
 #define ELOOP      23
+#define EFAULT     24 ///< Bad address: a system call was given a pointer outside readable (or writable) user memory
 
 #endif // _ERROR_H_

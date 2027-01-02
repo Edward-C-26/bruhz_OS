@@ -29,6 +29,8 @@
 #include "string.h"
 #include "fsinfo.h"
 
+#define USER_IO_CHUNK ((long)(16 * PAGE_SIZE)) ///< Most bytes _read and _write map and move at a time
+
 // EXPORTED FUNCTION DECLARATIONS
 //
 
@@ -221,9 +223,30 @@ int sysexec(int fd, int argc, char ** argv) {
         kprintf("sysexec: Error invalid fd\n");
         return -EBADFD;
     }
-    if(argc != 0 && argv == NULL){
+    if(argc < 0 || (argc != 0 && argv == NULL)){
         kprintf("sysexec: bad argv\n");
         return -EBADFD;
+    }
+
+    //Check argv and every argument string before the fd is taken, so a bad
+    //argv leaves the fd open (build_stack copies them with the kernel's access).
+    //The limits are build_stack's: argv[] (with its NULL) and all the strings
+    //must fit in the first stack page
+    if(argc > 0){
+        if((size_t)argc >= PAGE_SIZE / sizeof(char *)) return -EINVAL;
+        int res = prepare_user_range(argv, argc * sizeof(char *), 0);
+        size_t total = (argc + 1) * sizeof(char *);
+        for(int i = 0; res == 0 && i < argc; i++){
+            res = validate_user_string(argv[i], PAGE_SIZE);
+            if(res == 0){
+                total += strlen(argv[i]) + 1;
+                if(total > PAGE_SIZE) res = -EINVAL;
+            }
+        }
+        if(res < 0){
+            kprintf("sysexec: bad argv\n");
+            return res;
+        }
     }
 
     //Close io object in iotab before calling process_exec
@@ -267,22 +290,13 @@ int syswait(int tid) {
     return rid;
 }
 
-//Returns error if msg is not NULL-terminated, returnes 0 if it is
+//Returns 0 if msg is NULL or a NULL-terminated string (at most 512 bytes) in readable
+//user memory, -EFAULT for a bad address and -EINVAL if it is not NULL-terminated
 int help_valid_str(const char * msg){
     if(msg == NULL){
         return 0;
     }
-    int valid = 0;
-    for (int i = 0; i < 512; i++){
-        if(msg[i] == '\0'){
-            valid = 1;
-            break;
-        }
-    }
-    if (valid == 0){
-        return -EINVAL;
-    }
-    return 0;
+    return validate_user_string(msg, 512);
 }
 
 
@@ -290,8 +304,8 @@ int sysprint(const char * msg) {
     //Loop through msg to check if msg is null-terminated, return an error if not
     int res = help_valid_str(msg);
     if(res < 0){
-        kprintf("sysprint: Error name is not NULL-terminated\n");
-        return -EINVAL;
+        kprintf("sysprint: Error bad or not NULL-terminated message\n");
+        return res;
     }
     kprintf("Thread <%s:%d> %s", thread_name(running_thread()), running_thread(), msg);
     return 0;
@@ -349,10 +363,11 @@ int sysdevopen(int fd, const char * name, int instno) {
     }
 
     //Ensure name is a NULL terminated string
+    if (name == NULL) return -EINVAL;
     int res = help_valid_str(name);
     if(res < 0){
-        kprintf("sysdevopen: Error name is not NULL-terminated\n");
-        return -EINVAL;
+        kprintf("sysdevopen: Error bad or not NULL-terminated name\n");
+        return res;
     }
 
     //Open an io device and add it to the io table
@@ -467,42 +482,42 @@ long sysread(int fd, void * buf, size_t bufsz) {
     if(bufsz == 0){
         return 0;
     }
+    //The kernel writes into buf: it must be writable user memory
+    int valid = validate_user_range(buf, bufsz, 1);
+    if (valid < 0) {
+        kprintf("sysread: Error bad buffer\n");
+        return valid;
+    }
 
+    //Read a chunk at a time, mapping the chunk's untouched pages first: the
+    //kernel must not fault on user memory, and mapping one chunk at a time
+    //keeps a big buffer from using RAM for pages the data never reaches
     struct io *io = proc->iotab[fd];
-    long toReturn = 0;
+    long done = 0;
+    int use_readat = 0;   //io has no read: read at offsets instead (#14)
+    while ((size_t)done < bufsz) {
+        long n = (bufsz - done < USER_IO_CHUNK) ? (long)(bufsz - done) : USER_IO_CHUNK;
+        int res = fault_in_user_range((char *)buf + done, n, 1);
+        if (res < 0)
+            return (done > 0) ? done : res;
 
-    //Removed since no access to heap0
-    /*
-    //Buffer ensures that only bufsz char will be transfered
-    char * buffer = kmalloc(bufsz);
-    if(!buffer){
-        kprintf("sysread: Error read buffer allocation fail\n");
-        return -EINVAL;
-    }
-    */
-
-    //Try ioread and readat to the buffer
-    toReturn = ioread(io, buf, bufsz);
-    if(toReturn < 0){
-        toReturn = ioreadat(io, 0, buf, bufsz);
-    }
-    if(toReturn < 0){
-        kprintf("sysread: Error io read and readat unsuccesful\n");
-        //kfree(buffer);
-        return -EINVAL;
-    }
-    //Removed since no access to heap0
-    /*
-    //Copy data from our buffer to the provided buffer
-    if(toReturn > 0){
-        if(memcpy(buffer, buf, toReturn) == NULL){
-            kprintf("sysread: Error memcpy unsuccesful\n");
+        long got = use_readat ? ioreadat(io, done, (char *)buf + done, n)
+                              : ioread(io, (char *)buf + done, n);
+        if (got < 0 && done == 0 && !use_readat) {
+            use_readat = 1;
+            got = ioreadat(io, 0, buf, n);
+        }
+        if (got < 0) {
+            if (done > 0)
+                return done;
+            kprintf("sysread: Error io read and readat unsuccesful\n");
             return -EINVAL;
         }
+        done += got;
+        if (got < n)
+            break;   //End of file, or no more data for now
     }
-    kfree(buffer);
-    */
-    return toReturn;
+    return done;
 }
 
 
@@ -528,40 +543,41 @@ long syswrite(int fd, const void * buf, size_t len) {
     if(len == 0){
         return 0;
     }
+    //The kernel reads from buf: it must be readable user memory
+    int valid = validate_user_range(buf, len, 0);
+    if (valid < 0) {
+        kprintf("syswrite: Error bad buffer\n");
+        return valid;
+    }
 
+    //Write a chunk at a time, mapping the chunk's untouched pages first (the
+    //kernel must not fault on user memory; untouched pages read as zeros)
     struct io *io = proc->iotab[fd];
-    long toReturn = 0;
+    long done = 0;
+    int use_writeat = 0;   //io has no write: write at offsets instead (#14)
+    while ((size_t)done < len) {
+        long n = (len - done < USER_IO_CHUNK) ? (long)(len - done) : USER_IO_CHUNK;
+        int res = fault_in_user_range((const char *)buf + done, n, 0);
+        if (res < 0)
+            return (done > 0) ? done : res;
 
-    //Removed since no access to heap0
-    /*
-    //Buffer ensures that only len char will be transfered
-    char * buffer = kmalloc(len);
-    if(!buffer){
-        kprintf("syswrite: Error write buffer allocation fail\n");
-        return -EINVAL;
+        long put = use_writeat ? iowriteat(io, done, (const char *)buf + done, n)
+                               : iowrite(io, (const char *)buf + done, n);
+        if (put <= 0 && done == 0 && !use_writeat) {
+            use_writeat = 1;
+            put = iowriteat(io, 0, buf, n);
+        }
+        if (put <= 0) {
+            if (done > 0)
+                return done;
+            kprintf("syswrite: Error io write and writeat unsuccesful\n");
+            return -EINVAL;
+        }
+        done += put;
+        if (put < n)
+            break;
     }
-    
-
-    //Copy data from the provided buffer to our buffer
-    if(memcpy(buf, buffer, len) < len){
-        kprintf("syswrite: Error memcpy unsuccesful\n");
-        return -EINVAL;
-    }
-    */
-
-    //Try iowrite and writeat to the buffer
-    toReturn = iowrite(io, buf, len);
-    if(toReturn <= 0){
-        toReturn = iowriteat(io, 0, buf, len);
-    }
-    if(toReturn <= 0){
-        kprintf("syswrite: Error io write and writeat unsuccesful\n");
-        //kfree(buffer);
-        return -EINVAL;
-    }
-    
-    //kfree(buffer);
-    return toReturn;
+    return done;
 }
 
 
@@ -583,6 +599,16 @@ int sysioctl(int fd, int cmd, void * arg) {
     if(cmd < IOCTL_GETBLKSZ || cmd > IOCTL_SETPOS || cmd == 1){
         kprintf("sysioctl: Error unsupported cmd\n");
         return -ENOTSUP;
+    }
+
+    //GETEND/GETPOS write *arg, SETEND/SETPOS read it, GETBLKSZ ignores it
+    if(cmd != IOCTL_GETBLKSZ){
+        int writable = (cmd == IOCTL_GETEND || cmd == IOCTL_GETPOS);
+        int valid = prepare_user_range(arg, sizeof(unsigned long long), writable);
+        if(valid < 0){
+            kprintf("sysioctl: Error bad arg\n");
+            return valid;
+        }
     }
 
     //Call iocntl on the iotab entry and return its return value
@@ -613,6 +639,13 @@ int syspipe(int * wfdptr, int * rfdptr) {
     if(wfdptr == NULL || rfdptr == NULL){
         kprintf("syspipe(): Error NULL pointer input");
         return -EBADFD;
+    }
+    //The kernel reads and writes both fds
+    int valid = prepare_user_range(wfdptr, sizeof(int), 1);
+    if(valid == 0) valid = prepare_user_range(rfdptr, sizeof(int), 1);
+    if(valid < 0){
+        kprintf("syspipe(): Error bad pointer input");
+        return valid;
     }
 
     struct process *proc = current_process();
@@ -754,11 +787,14 @@ int sysiodup(int oldfd, int newfd){
  * @param path User path (must be NULL terminated within 512 bytes)
  * @param out Buffer of PROCESS_CWD_MAX bytes for the result
  *
- * @return int: 0 on success, -EINVAL for a bad string, -ENOENT for an empty path,
+ * @return int: 0 on success, -EINVAL for a missing or unterminated string, -EFAULT
+ *         for a string outside readable user memory, -ENOENT for an empty path,
  *         -ENAMETOOLONG if the result does not fit
  */
 static int make_abs_path(const char * path, char * out) {
-    if (path == NULL || help_valid_str(path) < 0) return -EINVAL;
+    if (path == NULL) return -EINVAL;
+    int valid = help_valid_str(path);
+    if (valid < 0) return valid;
     if (*path == '\0') return -ENOENT;
 
     size_t len = 0;
@@ -892,6 +928,8 @@ int sysfsgetcwd(char * buf, size_t bufsz) {
     const char *cwd = current_process()->cwd;
     size_t len = strlen(cwd);
     if (buf == NULL || bufsz < len + 1) return -EINVAL;
+    int valid = prepare_user_range(buf, len + 1, 1);
+    if (valid < 0) return valid;
     memcpy(buf, cwd, len + 1);
     return (int)len;
 }
@@ -909,6 +947,8 @@ int sysfsgetcwd(char * buf, size_t bufsz) {
  */
 int sysfsreaddir(const char * path, int index, struct fsinfo * info) {
     if (info == NULL) return -EINVAL;
+    int valid = prepare_user_range(info, sizeof *info, 1);
+    if (valid < 0) return valid;
     char *abs = kmalloc(PROCESS_CWD_MAX);
     if (abs == NULL) return -ENOMEM;
     int res = make_abs_path(path, abs);
@@ -929,6 +969,8 @@ int sysfsreaddir(const char * path, int index, struct fsinfo * info) {
  */
 int sysfsstat(const char * path, struct fsinfo * info) {
     if (info == NULL) return -EINVAL;
+    int valid = prepare_user_range(info, sizeof *info, 1);
+    if (valid < 0) return valid;
     char *abs = kmalloc(PROCESS_CWD_MAX);
     if (abs == NULL) return -ENOMEM;
     int res = make_abs_path(path, abs);
@@ -971,7 +1013,9 @@ int sysfslink(const char * oldpath, const char * newpath) {
  * @note Side effects: calls fssymlink()
  */
 int sysfssymlink(const char * target, const char * linkpath) {
-    if (target == NULL || help_valid_str(target) < 0) return -EINVAL;
+    if (target == NULL) return -EINVAL;
+    int valid = help_valid_str(target);
+    if (valid < 0) return valid;
     char *abs = kmalloc(PROCESS_CWD_MAX);
     if (abs == NULL) return -ENOMEM;
     int res = make_abs_path(linkpath, abs);
@@ -993,10 +1037,26 @@ int sysfssymlink(const char * target, const char * linkpath) {
  */
 long sysfsreadlink(const char * path, char * buf, size_t bufsz) {
     if (buf == NULL || bufsz == 0) return -EINVAL;
+    int valid = validate_user_range(buf, bufsz, 1);
+    if (valid < 0) return valid;
+    //Read the target into a kernel page, then map and fill only the user bytes
+    //it needs: bufsz may be much larger than any target (paths are short)
+    size_t n = (bufsz < PAGE_SIZE) ? bufsz : PAGE_SIZE;
+    char *target = alloc_phys_page();
+    if (target == NULL) return -ENOMEM;
     char *abs = kmalloc(PROCESS_CWD_MAX);
-    if (abs == NULL) return -ENOMEM;
+    if (abs == NULL) {
+        free_phys_page(target);
+        return -ENOMEM;
+    }
     long res = make_abs_path(path, abs);
-    if (res == 0) res = fsreadlink(abs, buf, (long)bufsz);
+    if (res == 0) res = fsreadlink(abs, target, (long)n);
+    if (res >= 0) {
+        int copy = fault_in_user_range(buf, res + 1, 1);   //target and its NUL
+        if (copy < 0) res = copy;
+        else memcpy(buf, target, res + 1);
+    }
     kfree(abs);
+    free_phys_page(target);
     return res;
 }

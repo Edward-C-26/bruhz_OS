@@ -29,6 +29,7 @@
 #define ENOTEMPTY  21
 #define ENAMETOOLONG 22
 #define ELOOP      23
+#define EFAULT     24 ///< Bad address
 
 
 extern const char * error_name(int code);

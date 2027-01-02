@@ -42,6 +42,9 @@ BIN_PROGS = [
     "ln",
     "stat",
     "bigfile",
+    "badptr",
+    "memtest",
+    "crash",
 ]
 PROMPT = re.compile(rb"LUX OS:[^\r\n>]*> $")
 # panic() and assert() print "PANIC file:line: ..." / "ASSERT file:line: failed (...)"

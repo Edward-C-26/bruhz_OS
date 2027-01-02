@@ -40,6 +40,7 @@ const char * error_message(int code) {
         [ENOTEMPTY] = "Directory not empty",
         [ENAMETOOLONG] = "Name too long",
         [ELOOP] = "Too many levels of symbolic links",
+        [EFAULT] = "Bad address",
     };
 
     if (code < 0)

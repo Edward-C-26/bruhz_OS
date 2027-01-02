@@ -142,8 +142,10 @@ int process_exec(struct io * exeio, int argc, char ** argv) {
     // no user code left to return an error to. Any failure from here on ends
     // the process instead of returning.
 
-    // prepare mem space
+    // prepare mem space: no pages and no regions; elf_load adds a region per
+    // segment, the heap and stack regions are added after it
     unmap_and_free_range((void*)UMEM_START_VMA, UMEM_END_VMA - UMEM_START_VMA);
+    mregions_reset();
 
     // load elf executable; elf_load reads every segment into memory, so the
     // file is no longer needed whether it succeeded or not
@@ -151,6 +153,15 @@ int process_exec(struct io * exeio, int argc, char ** argv) {
     ioclose(exeio);
     if(result != 0) {
         kprintf("process_exec: Error - elf_load failed (%d), killing process.\n", result);
+        free_phys_page(user_stack_phys_page);
+        process_exit();
+    }
+
+    // heap and stack: pages are allocated on first use. elf_checks made sure
+    // the segments stay below the heap and leave room in the region table
+    if(mregion_add(USER_HEAP_START_VMA, USER_HEAP_END_VMA, PTE_R | PTE_W | MREGION_LAZY) < 0 ||
+       mregion_add(UMEM_END_VMA - USER_STACK_SIZE, UMEM_END_VMA, PTE_R | PTE_W | MREGION_LAZY) < 0) {
+        kprintf("process_exec: Error - cannot add heap and stack regions, killing process.\n");
         free_phys_page(user_stack_phys_page);
         process_exit();
     }
@@ -272,6 +283,7 @@ int process_fork(const struct trap_frame * tfr) {
 
     // child starts in the parent's working directory
     memcpy(child_proc->cwd, parent_proc->cwd, PROCESS_CWD_MAX);
+    child_proc->mregions = parent_proc->mregions; // same layout as the cloned memory
 
     thread_set_process(child_tid, child_proc);
     proctab[child_pid] = child_proc;

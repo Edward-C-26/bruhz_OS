@@ -63,6 +63,15 @@
 #define UMEM_END ((void*)UMEM_END_VMA)
 #define UMEM_SIZE (UMEM_END - UMEM_START)
 
+// Layout of a user process (see exec in process.c): program segments from
+// UMEM_START_VMA up to the heap, the heap, then the stack at the top of user
+// memory. Heap and stack pages are allocated on first use. The heap bounds must
+// match USER_HEAP_START/USER_HEAP_END in src/usr/start.s.
+
+#define USER_HEAP_START_VMA 0x0E0000000UL ///< First address of the user heap
+#define USER_HEAP_END_VMA   0x0F0000000UL ///< End (exclusive) of the user heap
+#define USER_STACK_SIZE     (8UL << 20)   ///< Largest user stack: 8 MB below UMEM_END_VMA
+
 // Maximum number of devices
 
 #ifndef NDEV
