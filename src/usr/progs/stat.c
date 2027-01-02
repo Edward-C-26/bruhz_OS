@@ -8,6 +8,13 @@
 #include "fsinfo.h"
 #include "util.h"
 
+/**
+ * Entry point. Prints the type, size, inode, link count and times of each named
+ * path.
+ *
+ * @param argc number of arguments, including the program name
+ * @param argv program name followed by the paths
+ */
 void main(int argc, char ** argv) {
     static const char * const types[] = { "file", "directory", "symbolic link" };
     struct fsinfo info;

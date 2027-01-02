@@ -10,6 +10,13 @@
 #include "error.h"
 #include "util.h"
 
+/**
+ * Entry point. Creates each named directory; with -p, also creates missing parents
+ * and ignores directories that already exist.
+ *
+ * @param argc number of arguments, including the program name
+ * @param argv program name followed by optional -p and the directories
+ */
 void main(int argc, char ** argv) {
     int parents = 0;
 

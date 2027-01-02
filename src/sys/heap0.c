@@ -25,14 +25,14 @@
 #include <stdint.h>
 
 #ifndef HEAP_ALIGN
-
+/// Alignment and size granularity of heap blocks
 #define HEAP_ALIGN 16
 #endif
 
-
+/// Marks the header of a heap block
 #define HEAP_ALLOC_MAGIC 0xEAEAEAEA
 
-
+/// Marks the free record of a freed block
 #define HEAP_FREE_MAGIC 0x25252525
 
 // INTERNAL TYPE DEFINITIONS
@@ -52,8 +52,7 @@
 // a free list, so kmalloc can hand them out again.
 
 
-// Header that preceeds each allocated block. Must be a multiple of HEAP_ALIGN.
-
+/** @brief Header that precedes each heap block. Must be a multiple of HEAP_ALIGN. */
 struct heap_alloc_header {
     uint32_t magic; ///< HEAP_ALLOC_MAGIC
     uint32_t size; ///< Size of memory block being allocated
@@ -61,7 +60,7 @@ struct heap_alloc_header {
     uint32_t ra32;    ///< Caller return address
 };
 
-
+/** @brief Written at the start of a freed block; links it on the free list */
 struct heap_free_record {
     uint32_t magic; ///< HEAP_FREE_MAGIC
     uint32_t ra32; ///< Caller return address
@@ -70,41 +69,69 @@ struct heap_free_record {
 
 _Static_assert(sizeof(struct heap_free_record) <= HEAP_ALIGN, "free record must fit in the smallest block");
 
-// The ISPOW2 macro evaluates to 1 if its argument is either zero or a power of
-// two. The argument must be an integer type. Cast pointers to uintptr_t to test
-// pointer alignment.
-
-
+/**
+ * @brief Evaluates to 1 if its argument is either zero or a power of two. The
+ * argument must be an integer type. Cast pointers to uintptr_t to test
+ * pointer alignment.
+ */
 #define ISPOW2(n) (((n)&((n)-1)) == 0)
 
 // INTERNAL GLOBAL VARIABLES
 //
 
 
-static void * heap_low; // lowest address of heap memory
+static void * heap_low; ///< lowest address of unused heap memory
 
+static void * heap_end; ///< end of unused heap memory (blocks are taken from the top)
 
-static void * heap_end; // end of heap memory
-
-
-static struct heap_free_record * free_list; // freed blocks available for reuse
+static struct heap_free_record * free_list; ///< freed blocks available for reuse
 
 
 // INTERNAL FUNCTION DEFINITIONS
 //
 
+/**
+ * @brief Allocates a heap block: reuses a freed block (exact fit first, else
+ * the first larger one), or carves one from the top of the heap, taking a new
+ * page when the heap runs out. Panics if memory runs out.
+ * @param size bytes wanted (rounded up to HEAP_ALIGN)
+ * @param ra caller's return address, kept in the header for debugging
+ * @return the block (filled with 0x33), or NULL if @p size is 0
+ */
 static void * heap_malloc_actual(size_t size, void * ra);
+
+/**
+ * @brief Allocates a zeroed heap block for an array.
+ * @param nelts number of elements
+ * @param eltsz size of one element
+ * @param ra caller's return address, kept in the header for debugging
+ * @return the zeroed block
+ */
 static void * heap_calloc_actual(size_t nelts, size_t eltsz, void * ra);
+
+/**
+ * @brief Frees a heap block: checks its header (panics on corruption or a
+ * double free), fills it with 0x11 and puts it on the free list.
+ * @param ptr block from kmalloc() or kcalloc(), or NULL (ignored)
+ * @param ra caller's return address, kept in the free record for debugging
+ */
 static void heap_free_actual(void * ptr, void * ra);
 
 // EXPORTED GLOBAL VARIABLES
 //
 
+/// Set to 1 by heap_init()
 char heap_initialized = 0;
 
 // EXPORTED FUNCTION DEFINITIONS
 //
 
+/**
+ * Sets up the heap in a range of memory.
+ *
+ * @param start start of the heap memory (rounded up to HEAP_ALIGN)
+ * @param end end of the heap memory (rounded down to HEAP_ALIGN)
+ */
 void heap_init(void * start, void * end) {
     trace("%s(%p,%p)", __func__, start, end);
 
@@ -122,14 +149,34 @@ void heap_init(void * start, void * end) {
     heap_initialized = 1;
 }
 
+/**
+ * Allocates memory from the kernel heap. Panics if memory runs out.
+ *
+ * @param size bytes wanted
+ *
+ * @return the memory (contents undefined), or NULL if @p size is 0
+ */
 void * kmalloc(size_t size) {
     return heap_malloc_actual(size, __builtin_return_address(0));
 }
 
+/**
+ * Allocates zeroed memory for an array from the kernel heap.
+ *
+ * @param nelts number of elements
+ * @param eltsz size of one element
+ *
+ * @return the zeroed memory
+ */
 void * kcalloc(size_t nelts, size_t eltsz) {
     return heap_calloc_actual(nelts, eltsz, __builtin_return_address(0));
 }
 
+/**
+ * Returns memory to the kernel heap.
+ *
+ * @param ptr memory from kmalloc() or kcalloc(), or NULL (does nothing)
+ */
 void kfree(void * ptr) {
     return heap_free_actual(ptr, __builtin_return_address(0));
 }
@@ -237,6 +284,12 @@ void heap_free_actual(void * ptr, void * ra) {
     struct heap_free_record * rec;
 
     trace("%s(%p,ra=%p)", __func__, ptr, ra);
+
+    // Freeing NULL does nothing, as in C. kmalloc(0) returns NULL, so
+    // kfree(kmalloc(0)) must work; without this the header check below reads
+    // the 16 bytes before address 0 and panics
+    if (ptr == NULL)
+        return;
 
     // Make pointers to alloc header and free record
 

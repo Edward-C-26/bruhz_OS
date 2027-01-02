@@ -6,6 +6,13 @@
 #include "error.h"
 #include <stddef.h>
 
+/**
+ * Returns the name of an error code, such as "EINVAL".
+ *
+ * @param code error code (positive or negative)
+ *
+ * @return the name, "(success)" for 0, or "(unknown)" for an unknown code
+ */
 extern const char * error_name(int code) {
     static const char * const error_names[] = {
         [0] = "(success)",

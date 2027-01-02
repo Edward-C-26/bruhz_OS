@@ -1,3 +1,12 @@
+/**
+ * @file main_ktfs_test.c
+ * @brief Kernel test entry point for KTFS on a memory device (kernel_test.elf)
+ *
+ * Mounts the KTFS image embedded in the kernel as a blob through a memory I/O
+ * endpoint and checks that a known file reads back correctly. Skipped by
+ * Doxygen (EXCLUDE_PATTERNS).
+ */
+
 // Include necessary headers
 #include "conf.h"
 #include "heap.h"
@@ -19,11 +28,15 @@
 #include "error.h"      // Error codes
 
 // Symbols for the embedded KTFS filesystem image
-extern char _kimg_blob_start[];
-extern char _kimg_blob_end[];
-extern char _binary_blob_raw_size[];
+extern char _kimg_blob_start[];     ///< start of the embedded KTFS image
+extern char _kimg_blob_end[];       ///< end of the embedded KTFS image
+extern char _binary_blob_raw_size[]; ///< size of the image (its address is the size)
 
-// test func
+/**
+ * Mounts the embedded KTFS image through a memory endpoint, opens
+ * "simple.txt" and checks that it contains "Data" and a newline. Prints the result of
+ * each step.
+ */
 void run_ktfs_memio_tests() {
     kprintf("\n--- Starting KTFS Tests (using memio) ---\n");
 
@@ -178,14 +191,22 @@ cleanup:
     kprintf("--- KTFS Tests Finished ---\n");
 }
 
+/**
+ * Placeholder for block cache tests: only prints a banner.
+ */
 void run_cache_tests() {
     kprintf("--- Starting cache Tests ----");
     
 }
 
+/// Distance between the register blocks of consecutive VirtIO MMIO slots
 #define VIRTIO_MMIO_STEP (VIRTIO1_MMIO_BASE-VIRTIO0_MMIO_BASE)
-extern char _kimg_end[];
+extern char _kimg_end[]; ///< end of the kernel image (kernel.ld)
 
+/**
+ * Test entry point: initializes the kernel, runs the cache and KTFS tests,
+ * then halts.
+ */
 void main(void) {
     //struct io *blkio;
     //int result;

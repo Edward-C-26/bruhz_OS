@@ -17,13 +17,13 @@
 
 #include <stdint.h>
 
-#define NO_REGION   ((volatile long *)0xD0000000UL) // user memory in no region
-#define KERNEL_ADDR ((volatile long *)0x80200000UL) // inside the kernel image
-#define HEAP_ADDR   0xE0000000UL                    // heap: readable and writable, not executable
-#define OVERFLOW_RUNS 20                            // 20 x 8 MB stack > 128 MB of RAM
+#define NO_REGION   ((volatile long *)0xD0000000UL) ///< user memory in no region
+#define KERNEL_ADDR ((volatile long *)0x80200000UL) ///< inside the kernel image
+#define HEAP_ADDR   0xE0000000UL                    ///< heap: readable and writable, not executable
+#define OVERFLOW_RUNS 20                            ///< 20 x 8 MB stack > 128 MB of RAM
 
-static int failures;
-static unsigned int data_code[4]; // in the data segment: not executable
+static int failures;                ///< number of children that survived their fault
+static unsigned int data_code[4];   ///< in the data segment: not executable
 
 static void run(const char * name, void (*bad)(void));
 static void store_code(void);
@@ -36,6 +36,13 @@ static void illegal_instr(void);
 static void breakpoint(void);
 static void stack_overflow(void);
 
+/**
+ * Entry point. Runs each faulting case in its own child, then prints
+ * "crash: done, N failed".
+ *
+ * @param argc unused
+ * @param argv unused
+ */
 void main(int argc, char ** argv) {
     run("store to code", store_code);
     run("load outside memory", load_no_region);

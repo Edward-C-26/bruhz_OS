@@ -11,8 +11,8 @@
 #include "fsinfo.h"
 #include "util.h"
 
-static int long_format = 0;
-static int show_all = 0;
+static int long_format = 0;    ///< -l given: print details of each entry
+static int show_all = 0;       ///< -a given: also list "." and ".."
 
 /**
  * Prints one entry
@@ -77,6 +77,13 @@ static int list(const char * path, int heading) {
     return 0;
 }
 
+/**
+ * Entry point. Reads the options, then lists each named path (the current
+ * directory if none is named), with a header per path when there are several.
+ *
+ * @param argc number of arguments, including the program name
+ * @param argv program name followed by options (-l, -a) and paths
+ */
 void main(int argc, char ** argv) {
     int first = 1;
     int npaths = 0;

@@ -10,36 +10,90 @@
 // INTERNAL TYPE DEFINITIONS
 //
 
+/** @brief State of iovprintf(), passed to iovprintf_putc() */
 struct iovprintf_state {
-    struct io * io;
-    int err;
+    struct io * io; ///< endpoint being written
+    int err;        ///< first write error, or 0
 };
 
-// INTERNAL FUNCTION DECLARATIONS
+// INTERNAL FUNCTION DECLARATIONS
 //
 
+/**
+ * @brief Closes a terminal endpoint: closes the raw endpoint under it.
+ * @param io terminal endpoint
+ */
 static void ioterm_close(struct io * io);
 
+/**
+ * @brief Reads from the raw endpoint, turning CR and CR LF into LF. Reads
+ * again if nothing is left after the conversion.
+ * @param io terminal endpoint
+ * @param buf where to put the characters
+ * @param len most characters to read
+ * @return number of characters read, or a negative error code
+ */
 static long ioterm_read(struct io * io, void * buf, long len);
 
+/**
+ * @brief Writes to the raw endpoint, turning a lone CR or LF into CR LF.
+ * @param io terminal endpoint
+ * @param buf characters to write
+ * @param len number of characters
+ * @return number of characters of @p buf written (added characters do not
+ * count), or a negative error code
+ */
 static long ioterm_write(struct io * io, const void * buf, long len);
 
+/**
+ * @brief Passes control commands to the raw endpoint, except IOCTL_SETPOS,
+ * which a terminal does not support.
+ * @param io terminal endpoint
+ * @param cmd IOCTL_ command
+ * @param arg command argument
+ * @return result of the command, or -ENOTSUP for IOCTL_SETPOS
+ */
 static int ioterm_ioctl(struct io * io, int cmd, void * arg);
 
+/**
+ * @brief Output function for iovprintf(): writes a character, remembering
+ * the first error and writing nothing after it.
+ * @param c character to write
+ * @param aux the struct iovprintf_state
+ */
 static void iovprintf_putc(char c, void * aux);
 
 // EXPORTED FUNCTION DEFINITIONS
 //
 
+/**
+ * Returns the number of references to an I/O endpoint.
+ *
+ * (User library copy. Doxygen merges it with the kernel function of the same
+ * name in src/sys/io.c, which documents the parameters and return value.)
+ */
 unsigned long iorefcnt(const struct io * io) {
     return io->refcnt;
 }
 
+/**
+ * Adds a reference to an I/O endpoint.
+ *
+ * (User library copy. Doxygen merges it with the kernel function of the same
+ * name in src/sys/io.c, which documents the parameters and return value.)
+ */
 struct io * ioaddref(struct io * io) {
     io->refcnt += 1;
     return io;
 }
 
+/**
+ * Drops a reference to an I/O endpoint, calling its close function when the
+ * last one goes. Does nothing if there are no references.
+ *
+ * (User library copy. Doxygen merges it with the kernel function of the same
+ * name in src/sys/io.c, which documents the parameters and return value.)
+ */
 void ioclose(struct io * io) {
 	if (io->refcnt == 0) {
         return;
@@ -51,6 +105,12 @@ void ioclose(struct io * io) {
         io->intf->close(io);
 }
 
+/**
+ * Reads from an I/O endpoint. May read fewer bytes than asked for.
+ *
+ * (User library copy. Doxygen merges it with the kernel function of the same
+ * name in src/sys/io.c, which documents the parameters and return value.)
+ */
 long ioread(struct io * io, void * buf, long bufsz) {
 	if (io->intf->read == NULL)
         return -ENOTSUP;
@@ -61,6 +121,13 @@ long ioread(struct io * io, void * buf, long bufsz) {
     return io->intf->read(io, buf, bufsz);
 }
 
+/**
+ * Writes a buffer to an I/O endpoint, calling its write function again after
+ * a short write.
+ *
+ * (User library copy. Doxygen merges it with the kernel function of the same
+ * name in src/sys/io.c, which documents the parameters and return value.)
+ */
 long iowrite(struct io * io, const void * buf, long len) {
 	long bufpos = 0; // position in buffer for next write
     long n; // result of last write
@@ -72,7 +139,9 @@ long iowrite(struct io * io, const void * buf, long len) {
         return -EINVAL;
     
     do {
-        n = io->intf->write(io, buf, len);
+        // Continue after what the last call wrote (this used to pass buf and
+        // len again, so a short write sent the start of the buffer twice)
+        n = io->intf->write(io, buf + bufpos, len - bufpos);
 
         if (n <= 0)
             return (n < 0) ? n : bufpos;
@@ -83,6 +152,12 @@ long iowrite(struct io * io, const void * buf, long len) {
     return bufpos;
 }
 
+/**
+ * Reads from a given position of an I/O endpoint.
+ *
+ * (User library copy. Doxygen merges it with the kernel function of the same
+ * name in src/sys/io.c, which documents the parameters and return value.)
+ */
 long ioreadat (
     struct io * io, unsigned long long pos, void * buf, long bufsz)
 {
@@ -95,6 +170,12 @@ long ioreadat (
     return io->intf->readat(io, pos, buf, bufsz);
 }
 
+/**
+ * Writes at a given position of an I/O endpoint.
+ *
+ * (User library copy. Doxygen merges it with the kernel function of the same
+ * name in src/sys/io.c, which documents the parameters and return value.)
+ */
 long iowriteat (
     struct io * io, unsigned long long pos, const void * buf, long len)
 {
@@ -107,6 +188,13 @@ long iowriteat (
     return io->intf->writeat(io, pos, buf, len);
 }
 
+/**
+ * Sends a control command (IOCTL_*) to an I/O endpoint. An endpoint with no
+ * control function reports a block size of 1 and supports nothing else.
+ *
+ * (User library copy. Doxygen merges it with the kernel function of the same
+ * name in src/sys/io.c, which documents the parameters and return value.)
+ */
 int ioctl(struct io * io, int cmd, void * arg) {
 	if (io->intf->cntl != NULL)
         return io->intf->cntl(io, cmd, arg);
@@ -116,6 +204,14 @@ int ioctl(struct io * io, int cmd, void * arg) {
         return -ENOTSUP;
 }
 
+/**
+ * Writes a string and a newline to an I/O endpoint.
+ *
+ * @param io endpoint
+ * @param s string to write
+ *
+ * @return 0 on success, or a negative error code
+ */
 int ioputs(struct io * io, const char * s) {
     const char nl = '\n';
     size_t slen;
@@ -136,6 +232,15 @@ int ioputs(struct io * io, const char * s) {
     return 0;
 }
 
+/**
+ * Prints formatted text to an I/O endpoint (see vgprintf() for the formats).
+ *
+ * @param io endpoint
+ * @param fmt format string
+ * @param ... values to format
+ *
+ * @return number of characters written, or the first write error
+ */
 long ioprintf(struct io * io, const char * fmt, ...) {
 	va_list ap;
 	long result;
@@ -146,6 +251,15 @@ long ioprintf(struct io * io, const char * fmt, ...) {
 	return result;
 }
 
+/**
+ * Prints formatted text to an I/O endpoint, taking the values from a va_list.
+ *
+ * @param io endpoint
+ * @param fmt format string
+ * @param ap values to format
+ *
+ * @return number of characters written, or the first write error
+ */
 long iovprintf(struct io * io, const char * fmt, va_list ap) {
     // state.nout is number of chars written or negative error code
     struct iovprintf_state state = { .io = io, .err = 0 };
@@ -155,6 +269,15 @@ long iovprintf(struct io * io, const char * fmt, va_list ap) {
     return state.err ? state.err : nout;
 }
 
+/**
+ * Sets up a terminal endpoint on top of a raw one (such as a UART): line
+ * endings are converted both ways, and ioterm_getsn() can edit lines.
+ *
+ * @param iot terminal state to initialize
+ * @param rawio raw endpoint; closed when the terminal is closed
+ *
+ * @return the terminal endpoint
+ */
 struct io * ioterm_init(struct io_term * iot, struct io * rawio) {
     static const struct iointf ops = {
         .close = ioterm_close,
@@ -171,6 +294,16 @@ struct io * ioterm_init(struct io_term * iot, struct io * rawio) {
     return &iot->io;
 };
 
+/**
+ * Reads a line from a terminal, echoing it and handling backspace. Beeps when
+ * the buffer is full. The newline is not stored.
+ *
+ * @param iot terminal
+ * @param buf where to put the line (terminated)
+ * @param n size of @p buf
+ *
+ * @return @p buf, or NULL if writing the echo failed
+ */
 char * ioterm_getsn(struct io_term * iot, char * buf, size_t n) {
     char * p = buf;
     int result;

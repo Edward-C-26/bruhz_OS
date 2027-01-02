@@ -1,5 +1,14 @@
+/**
+ * @file trekfib.c
+ * @brief CP3 grading program: runs trek_cp2 on uart1 alongside fib
+ */
+
 #include "syscall.h" 
 
+/**
+ * Entry point. Forks; the parent execs trek_cp2 with fd 2 on uart1, the
+ * child execs fib.
+ */
 void main(void) { 
     int parent; 
     int trekFd; 

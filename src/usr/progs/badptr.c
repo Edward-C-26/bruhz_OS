@@ -17,18 +17,18 @@
 #include "fsinfo.h"
 #include "util.h"
 
-#define KERNEL_ADDR ((void *)0x80200000UL)   // inside the kernel image
-#define NO_REGION   ((void *)0xD0000000UL)   // user memory in no region (between program and heap)
-#define GAP         ((void *)0xF8000000UL)   // user memory in no region (between heap and stack)
-#define HEAP_W      ((void *)0xE0000000UL)   // heap pages never touched (badptr never calls malloc)
-#define HEAP_R      ((void *)0xE8000000UL)
-#define HEAP_PATH   ((void *)0xEC000000UL)
-#define HEAP_END    ((char *)0xF0000000UL)   // first address after the heap
+#define KERNEL_ADDR ((void *)0x80200000UL)   ///< inside the kernel image
+#define NO_REGION   ((void *)0xD0000000UL)   ///< user memory in no region (between program and heap)
+#define GAP         ((void *)0xF8000000UL)   ///< user memory in no region (between heap and stack)
+#define HEAP_W      ((void *)0xE0000000UL)   ///< untouched heap page the kernel writes (badptr never calls malloc)
+#define HEAP_R      ((void *)0xE8000000UL)   ///< untouched heap page the program reads
+#define HEAP_PATH   ((void *)0xEC000000UL)   ///< untouched heap page passed as a path (reads as "")
+#define HEAP_END    ((char *)0xF0000000UL)   ///< first address after the heap
 
-extern char _user_text_end[];   // umode.ld: end of the code
-extern char _user_end[];        // umode.ld: end of data and bss (page aligned)
+extern char _user_text_end[];   ///< umode.ld: end of the code
+extern char _user_end[];        ///< umode.ld: end of data and bss (page aligned)
 
-static int failures;
+static int failures;    ///< number of checks that failed
 
 static void edge_lengths(void);
 static void edge_strings(void);
@@ -49,6 +49,13 @@ static void expect(const char * name, long result, long want) {
     }
 }
 
+/**
+ * Entry point. Runs every bad-pointer and untouched-heap check, then prints
+ * "badptr: done".
+ *
+ * @param argc unused
+ * @param argv unused
+ */
 void main(int argc, char ** argv) {
     struct fsinfo info;
     unsigned long long pos;

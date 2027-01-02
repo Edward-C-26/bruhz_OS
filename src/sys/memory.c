@@ -25,26 +25,28 @@
 // COMPILE-TIME CONFIGURATION
 //
 
-// Minimum amount of memory in the initial heap block.
-
 #ifndef HEAP_INIT_MIN
+/// Minimum amount of memory in the initial heap block.
 #define HEAP_INIT_MIN 256
 #endif
 
 // INTERNAL CONSTANT DEFINITIONS
 //
 
-#define MEGA_SIZE ((1UL << 9) * PAGE_SIZE) // megapage size
-#define GIGA_SIZE ((1UL << 9) * MEGA_SIZE) // gigapage size
+#define MEGA_SIZE ((1UL << 9) * PAGE_SIZE) ///< megapage size (2 MB)
+#define GIGA_SIZE ((1UL << 9) * MEGA_SIZE) ///< gigapage size (1 GB)
 
-#define PTE_ORDER 3
+#define PTE_ORDER 3     ///< log2 of the size of a PTE (8 bytes)
+/// Number of PTEs in one page table (512)
 #define PTE_CNT (1U << (PAGE_ORDER - PTE_ORDER))
 
 #ifndef PAGING_MODE
+/// Paging mode written to satp
 #define PAGING_MODE RISCV_SATP_MODE_Sv39
 #endif
 
 #ifndef ROOT_LEVEL
+/// Level of the root page table (2 for Sv39's three levels)
 #define ROOT_LEVEL 2
 #endif
 
@@ -52,18 +54,19 @@
 //
 
 // linker-provided (kernel.ld)
-extern char _kimg_start[];
-extern char _kimg_text_start[];
-extern char _kimg_text_end[];
-extern char _kimg_rodata_start[];
-extern char _kimg_rodata_end[];
-extern char _kimg_data_start[];
-extern char _kimg_data_end[];
-extern char _kimg_end[];
+extern char _kimg_start[];          ///< start of the kernel image
+extern char _kimg_text_start[];     ///< start of .text
+extern char _kimg_text_end[];       ///< end of .text
+extern char _kimg_rodata_start[];   ///< start of .rodata
+extern char _kimg_rodata_end[];     ///< end of .rodata
+extern char _kimg_data_start[];     ///< start of .data and .bss
+extern char _kimg_data_end[];       ///< end of .data and .bss
+extern char _kimg_end[];            ///< end of the kernel image
 
 // EXPORTED GLOBAL VARIABLES
 //
 
+/// Set to 1 by memory_init() once paging and the heap are set up
 char memory_initialized = 0;
 
 // INTERNAL TYPE DEFINITIONS
@@ -88,34 +91,36 @@ struct page_chunk {
  * @brief RISC-V PTE. RTDC (RISC-V docs) for what each of these fields means!
  */
 struct pte {
-    uint64_t flags:8;
-    uint64_t rsw:2;
-    uint64_t ppn:44;
-    uint64_t reserved:7;
-    uint64_t pbmt:2;
-    uint64_t n:1;
+    uint64_t flags:8;       ///< V, R, W, X, U, G, A, D bits
+    uint64_t rsw:2;         ///< reserved for software
+    uint64_t ppn:44;        ///< physical page number of the page or next table
+    uint64_t reserved:7;    ///< must be zero
+    uint64_t pbmt:2;        ///< page-based memory type (Svpbmt)
+    uint64_t n:1;           ///< NAPOT translation (Svnapot)
 };
 
 // INTERNAL MACRO DEFINITIONS
 //
 
-#define VPN(vma) ((vma) / PAGE_SIZE)
-#define VPN2(vma) ((VPN(vma) >> (2*9)) % PTE_CNT)
-#define VPN1(vma) ((VPN(vma) >> (1*9)) % PTE_CNT)
-#define VPN0(vma) ((VPN(vma) >> (0*9)) % PTE_CNT)
+#define VPN(vma) ((vma) / PAGE_SIZE)                  ///< virtual page number
+#define VPN2(vma) ((VPN(vma) >> (2*9)) % PTE_CNT)   ///< index into the root table
+#define VPN1(vma) ((VPN(vma) >> (1*9)) % PTE_CNT)   ///< index into a level 1 table
+#define VPN0(vma) ((VPN(vma) >> (0*9)) % PTE_CNT)   ///< index into a level 0 table
 
-#define MIN(a,b) (((a)<(b))?(a):(b))
+#define MIN(a,b) (((a)<(b))?(a):(b))    ///< smaller of @p a and @p b
 
-#define ROUND_UP(n,k) (((n)+(k)-1)/(k)*(k)) 
-#define ROUND_DOWN(n,k) ((n)/(k)*(k))
+#define ROUND_UP(n,k) (((n)+(k)-1)/(k)*(k))  ///< @p n rounded up to a multiple of @p k
+#define ROUND_DOWN(n,k) ((n)/(k)*(k))       ///< @p n rounded down to a multiple of @p k
 
 // The following macros test is a PTE is valid, global, or a leaf. The argument
 // is a struct pte (*not* a pointer to a struct pte).
 
-#define PTE_VALID(pte) (((pte).flags & PTE_V) != 0)
-#define PTE_GLOBAL(pte) (((pte).flags & PTE_G) != 0)
+#define PTE_VALID(pte) (((pte).flags & PTE_V) != 0)    ///< PTE is valid
+#define PTE_GLOBAL(pte) (((pte).flags & PTE_G) != 0)   ///< PTE is global
+/// PTE maps a page (R, W or X set) rather than pointing to a table
 #define PTE_LEAF(pte) (((pte).flags & (PTE_R | PTE_W | PTE_X)) != 0)
 
+/// Index into the level @p lvl table for virtual page number @p vpn
 #define PT_INDEX(lvl, vpn) (((vpn) & (0x1FF << (lvl * (PAGE_ORDER - PTE_ORDER)))) \
                              >> (lvl * (PAGE_ORDER - PTE_ORDER)))
 // INTERNAL FUNCTION DECLARATIONS
@@ -123,17 +128,75 @@ struct pte {
 
 
 
+/**
+ * @brief Returns the mtag (satp value) of the active memory space.
+ * @return the current satp value
+ */
 static inline mtag_t active_space_mtag(void);
+
+/**
+ * @brief Builds an mtag (satp value) for a root page table.
+ * @param root root page table (its physical address)
+ * @param asid address space id
+ * @return satp value with the paging mode, ASID and root PPN
+ */
 static inline mtag_t ptab_to_mtag(struct pte * root, unsigned int asid);
+
+/**
+ * @brief Returns the root page table an mtag (satp value) points to.
+ * @param mtag satp value
+ * @return root page table
+ */
 static inline struct pte * mtag_to_ptab(mtag_t mtag);
+
+/**
+ * @brief Returns the root page table of the active memory space.
+ * @return root page table
+ */
 static inline struct pte * active_space_ptab(void);
 
+/**
+ * @brief Converts a physical page number to a pointer.
+ * @param n page number
+ * @return address of the start of the page
+ */
 static inline void * pageptr(uintptr_t n);
+
+/**
+ * @brief Converts a pointer to its page number.
+ * @param p address
+ * @return number of the page holding @p p
+ */
 static inline uintptr_t pagenum(const void * p);
+
+/**
+ * @brief Tells whether an address is well-formed for Sv39 (bits 63:38 all
+ * equal).
+ * @param vma virtual address
+ * @return nonzero if well-formed
+ */
 static inline int wellformed(uintptr_t vma);
 
+/**
+ * @brief Builds a leaf PTE that maps a page. A, D and V are always set.
+ * @param pp physical page to map
+ * @param rwxug_flags R, W, X, U and G flags
+ * @return the PTE
+ */
 static inline struct pte leaf_pte(const void * pp, uint_fast8_t rwxug_flags);
+
+/**
+ * @brief Builds a non-leaf PTE that points to a lower-level page table.
+ * @param pt page table to point to
+ * @param g_flag PTE_G for a global table, or 0
+ * @return the PTE
+ */
 static inline struct pte ptab_pte(const struct pte * pt, uint_fast8_t g_flag);
+
+/**
+ * @brief Returns an invalid (all-zero) PTE.
+ * @return the PTE
+ */
 static inline struct pte null_pte(void);
 
 static const struct mregion * mregion_find(uintptr_t vma);
@@ -142,17 +205,22 @@ static int map_lazy_page(uintptr_t vma, int access);
 // INTERNAL GLOBAL VARIABLES
 //
 
+/// mtag of the main (kernel) memory space, set up by memory_init()
 static mtag_t main_mtag;
 
+/// Root page table of the main memory space
 static struct pte main_pt2[PTE_CNT]
     __attribute__ ((section(".bss.pagetable"), aligned(4096)));
 
+/// Level 1 table for the gigabyte of RAM at 0x80000000; maps it in megapages
 static struct pte main_pt1_0x80000[PTE_CNT]
     __attribute__ ((section(".bss.pagetable"), aligned(4096)));
 
+/// Level 0 table that maps the first 2 MB of RAM (kernel image, heap) in 4 KB pages
 static struct pte main_pt0_0x80000[PTE_CNT]
     __attribute__ ((section(".bss.pagetable"), aligned(4096)));
 
+/// Free physical memory, as a list of chunks of consecutive pages
 static struct page_chunk * free_chunk_list;
 
 // EXPORTED FUNCTION DECLARATIONS
@@ -285,10 +353,22 @@ void memory_init(void) {
     memory_initialized = 1;
 }
 
+/**
+ * @brief Returns the mtag of the active memory space.
+ *
+ * @return mtag_t: satp value of the active memory space
+ */
 mtag_t active_mspace(void) {
     return active_space_mtag();
 }
 
+/**
+ * @brief Makes another memory space active and flushes the TLB.
+ *
+ * @param mtag memory space to switch to
+ *
+ * @return mtag_t: mtag of the memory space that was active before
+ */
 mtag_t switch_mspace(mtag_t mtag) {
     mtag_t prev;
     
@@ -298,6 +378,18 @@ mtag_t switch_mspace(mtag_t mtag) {
 }
 
 
+/**
+ * @brief Copies one level of a page table, and everything below it.
+ *
+ * Global entries are shared with the copy. Non-global tables are cloned
+ * recursively, and non-global pages get a new physical page holding a copy of
+ * the data. Entries that cannot be copied (out of memory) are left invalid.
+ *
+ * @param parent_table_kva page table to copy
+ * @param level level of @p parent_table_kva (ROOT_LEVEL for the root)
+ *
+ * @return the new page table, or NULL if its page could not be allocated
+ */
 static struct pte *clone_pte_level(const struct pte *parent_table_kva, int level) {
     struct pte *child_table_kva = alloc_phys_page();
     if (!child_table_kva) return NULL;
@@ -350,6 +442,12 @@ static struct pte *clone_pte_level(const struct pte *parent_table_kva, int level
     return child_table_kva;
 }
 
+/**
+ * @brief Makes a copy of the active memory space: kernel (global) mappings
+ * are shared, user pages are copied.
+ *
+ * @return mtag_t: mtag of the new memory space, or 0 if out of memory
+ */
 mtag_t clone_active_mspace(void) {
     struct pte *parent_root_kva = active_space_ptab();
     if(!parent_root_kva) return 0;
@@ -392,10 +490,17 @@ mtag_t discard_active_mspace(void) {
     return prev;
 }
 
-//Helper function that walks through the page table for the current address space
-//Walks to the index of the provided virtual address and returns if
-//Int create makes function create new levels to page table if they don't exist
-//If int=0, no new levels will be created and the function will return if it is invalid
+/**
+ * @brief Walks the active page table to the level 0 PTE for an address.
+ *
+ * @param vma virtual address to look up
+ * @param create nonzero to allocate missing page tables on the way;
+ *        0 to return NULL when a table is missing
+ *
+ * @return pointer to the level 0 PTE (which may be invalid), or NULL if a
+ * table is missing (and @p create is 0), memory ran out, or the address is in
+ * a megapage
+ */
 static struct pte* help_ptab_walk(uintptr_t vma, int create) {
     struct pte *root_table = active_space_ptab();
     if(root_table == NULL) {
@@ -472,6 +577,17 @@ static struct pte* help_ptab_walk(uintptr_t vma, int create) {
 // We currently map 4K pages only. At some point it may be disirable to support
 // mapping megapages and gigapages.
 
+/**
+ * @brief Maps one physical page at a virtual address in the active memory
+ * space. Kernel addresses get PTE_G and user addresses PTE_U automatically.
+ *
+ * @param vma virtual address (rounded down to a page)
+ * @param pp physical page to map
+ * @param rwxug_flags R, W, X, U and G flags
+ *
+ * @return the page-aligned virtual address, or NULL if a page table could not
+ * be allocated
+ */
 void * map_page(uintptr_t vma, void * pp, int rwxug_flags) {
     //Make sure VMA beginds at the start of the page
     vma = ROUND_DOWN(vma, PAGE_SIZE);
@@ -499,6 +615,17 @@ void * map_page(uintptr_t vma, void * pp, int rwxug_flags) {
     return (void *) vma;
 }
 
+/**
+ * @brief Maps consecutive physical pages at consecutive virtual addresses,
+ * one page at a time with map_page().
+ *
+ * @param vma first virtual address (rounded down to a page)
+ * @param size bytes to map (rounded up to whole pages)
+ * @param pp first physical page
+ * @param rwxug_flags R, W, X, U and G flags
+ *
+ * @return @p pp, or NULL if a page could not be mapped
+ */
 void * map_range(uintptr_t vma, size_t size, void * pp, int rwxug_flags) {
     //Size is in bytes, round up to nearest PAGE_NUM to determine pages to map
     size_t size_pagediv = ROUND_UP(size, PAGE_SIZE);
@@ -517,6 +644,15 @@ void * map_range(uintptr_t vma, size_t size, void * pp, int rwxug_flags) {
     return (void *) pp; 
 }
 
+/**
+ * @brief Allocates physical pages and maps them at a virtual address.
+ *
+ * @param vma first virtual address (rounded down to a page)
+ * @param size bytes to allocate and map (rounded up to whole pages)
+ * @param rwxug_flags R, W, X, U and G flags
+ *
+ * @return the physical address of the pages, or NULL on failure
+ */
 void * alloc_and_map_range(uintptr_t vma, size_t size, int rwxug_flags) {
     //Call alloc_phys_pages with cnt determined by size/PAGE_SIZE rounded up
     unsigned int cnt = ROUND_UP(size, PAGE_SIZE)/PAGE_SIZE;
@@ -534,6 +670,14 @@ void * alloc_and_map_range(uintptr_t vma, size_t size, int rwxug_flags) {
     return (void *) phys_pp; 
 }
 
+/**
+ * @brief Changes the flags of every mapped page in a range. Unmapped pages
+ * are skipped. V is always kept set.
+ *
+ * @param vp first virtual address (rounded down to a page)
+ * @param size bytes in the range (rounded up to whole pages)
+ * @param rwxug_flags new R, W, X, U and G flags
+ */
 void set_range_flags(const void * vp, size_t size, int rwxug_flags) {
     //Round size up to the nearest page and cast vp as vma
     size_t size_pagediv = ROUND_UP(size, PAGE_SIZE);
@@ -558,6 +702,13 @@ void set_range_flags(const void * vp, size_t size, int rwxug_flags) {
     return; 
 }
 
+/**
+ * @brief Unmaps every mapped page in a range and frees its physical page.
+ * Unmapped pages are skipped.
+ *
+ * @param vp first virtual address (rounded down to a page)
+ * @param size bytes in the range (rounded up to whole pages)
+ */
 void unmap_and_free_range(void * vp, size_t size) {
     //Round size up to the nearest page and cast vp as vma
     size_t size_pagediv = ROUND_UP(size, PAGE_SIZE);

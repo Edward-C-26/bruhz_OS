@@ -23,42 +23,46 @@
 // CTX(i,0) is hartid /i/ M-mode context
 // CTX(i,1) is hartid /i/ S-mode context
 
+/// PLIC context number for hart @p i in mode @p s (0 = M-mode, 1 = S-mode)
 #define CTX(i,s) (2*(i)+(s))
 
-//debugging a plic initialization error at source 0
+/// Address of the PLIC registers
 #define PLIC_MMIO_BASE 0x0C000000L
 
 // INTERNAL TYPE DEFINITIONS
 // 
 
+/** @brief PLIC register layout; the filler arrays pad each block to its offset */
 struct plic_regs {
 	union {
-		uint32_t priority[PLIC_SRC_CNT];
-		char _reserved_priority[0x1000];
+		uint32_t priority[PLIC_SRC_CNT];    ///< priority of each source (0 = disabled)
+		char _reserved_priority[0x1000];    ///< pads the block to 4 KB
 	};
 
 	union {
-		uint32_t pending[PLIC_SRC_CNT/32];
-		char _reserved_pending[0x1000];
+		uint32_t pending[PLIC_SRC_CNT/32];  ///< pending bit of each source
+		char _reserved_pending[0x1000];     ///< pads the block to 4 KB
 	};
 
 	union {
-		uint32_t enable[PLIC_CTX_CNT][32];
-		char _reserved_enable[0x200000-0x2000];
+		uint32_t enable[PLIC_CTX_CNT][32];  ///< enable bits, per context and source
+		char _reserved_enable[0x200000-0x2000]; ///< pads up to the context blocks
 	};
 
+	/** @brief Per-context control block */
 	struct {
 		union {
 			struct {
-				uint32_t threshold;
-				uint32_t claim;
+				uint32_t threshold; ///< priority threshold of the context
+				uint32_t claim;     ///< read to claim, write to complete
 			};
 			
-			char _reserved_ctxctl[0x1000];
+			char _reserved_ctxctl[0x1000];  ///< pads the block to 4 KB
 		};
-	} ctx[PLIC_CTX_CNT];
+	} ctx[PLIC_CTX_CNT];    ///< one control block per context
 };
 
+/// The PLIC registers
 #define PLIC (*(volatile struct plic_regs*)PLIC_MMIO_BASE)
 
 // INTERNAL FUNCTION DECLARATIONS
@@ -89,6 +93,10 @@ static void plic_disable_all_sources_for_context(uint_fast32_t ctxno);
 // EXPORTED FUNCTION DEFINITIONS
 // 
 
+/**
+ * Initializes the PLIC: disables every source and routes all sources to
+ * S-mode on hart 0 only.
+ */
 void plic_init(void) {
 	int i;
 
@@ -104,6 +112,12 @@ void plic_init(void) {
 	plic_enable_all_sources_for_context(CTX(0,1));
 }
 
+/**
+ * Enables an interrupt source by giving it a priority.
+ *
+ * @param srcno source number (1 to PLIC_SRC_CNT)
+ * @param prio priority, greater than 0
+ */
 extern void plic_enable_source(int srcno, int prio) {
 	trace("%s(srcno=%d,prio=%d)", __func__, srcno, prio);
 	assert (0 < srcno && srcno <= PLIC_SRC_CNT);
@@ -112,6 +126,11 @@ extern void plic_enable_source(int srcno, int prio) {
 	plic_set_source_priority(srcno, prio);
 }
 
+/**
+ * Disables an interrupt source by setting its priority to 0.
+ *
+ * @param irqno source number; 0 or less is ignored
+ */
 extern void plic_disable_source(int irqno) {
 	if (0 < irqno)
 		plic_set_source_priority(irqno, 0);
@@ -119,12 +138,23 @@ extern void plic_disable_source(int irqno) {
 		debug("plic_disable_irq called with irqno = %d", irqno);
 }
 
+/**
+ * Claims the highest-priority pending interrupt for S-mode on hart 0.
+ *
+ * @return source number of the interrupt, or 0 if none is pending
+ */
 extern int plic_claim_interrupt(void) {
 	// Note: hardwired to S-mode hart 0 (single-hart kernel)
 	trace("%s()", __func__);
 	return plic_claim_context_interrupt(CTX(0,1));
 }
 
+/**
+ * Tells the PLIC that an interrupt claimed with plic_claim_interrupt() has
+ * been handled.
+ *
+ * @param irqno source number returned by plic_claim_interrupt()
+ */
 extern void plic_finish_interrupt(int irqno) {
 	// Note: hardwired to S-mode hart 0 (single-hart kernel)
 	trace("%s(irqno=%d)", __func__, irqno);

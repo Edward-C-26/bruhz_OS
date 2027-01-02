@@ -8,6 +8,13 @@
 #include "error.h"
 #include "util.h"
 
+/**
+ * Entry point. Deletes each named file or symbolic link. Directories are refused
+ * (use rmdir).
+ *
+ * @param argc number of arguments, including the program name
+ * @param argv program name followed by the files to delete
+ */
 void main(int argc, char ** argv) {
     if (argc < 2)
         printf("usage: rm file...\n");

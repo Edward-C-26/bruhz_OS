@@ -1,7 +1,11 @@
-//MP 3.1, this file will contain our test cases
-
-//Much of this starter code is copied from provided main.c
-//Test cases are added on and various parts are disabled
+/**
+ * @file main_tests.c
+ * @brief Old kernel test entry point: reads a block from vioblk after mounting KTFS
+ *
+ * Much of this starter code is copied from the provided main.c. Test cases
+ * are added on and various parts are disabled. Not built by default, and
+ * skipped by Doxygen (EXCLUDE_PATTERNS).
+ */
 
 #include "conf.h"
 #include "heap.h"
@@ -17,13 +21,19 @@
 #include "intr.h"
 #include "dev/virtio.h"
 
+/// Distance between the register blocks of consecutive VirtIO MMIO slots
 #define VIRTIO_MMIO_STEP (VIRTIO1_MMIO_BASE-VIRTIO0_MMIO_BASE)
-extern char _kimg_end[]; 
+extern char _kimg_end[]; ///< end of the kernel image (kernel.ld)
 
-//Testing: addd this to access read-only memory allocated by the blob
-extern char _kimg_blob_start[];
-extern char _kimg_blob_end[];
+//Testing: added this to access read-only memory allocated by the blob
+extern char _kimg_blob_start[];     ///< start of the embedded blob
+extern char _kimg_blob_end[];       ///< end of the embedded blob
 
+/**
+ * Test entry point: initializes the kernel and devices, mounts KTFS from
+ * vioblk, opens uart1, then reads block 5 of the disk and prints its first
+ * byte. The commented-out sections are earlier memio, ELF and vioblk tests.
+ */
 void main(void) {
     struct io *blkio;
     struct io *termio;

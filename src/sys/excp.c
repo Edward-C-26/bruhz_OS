@@ -21,7 +21,21 @@
 // The following two functions, defined below, are called to handle an exception
 // from trap.s.
 
+/**
+ * @brief Handles an exception taken in S-mode: always a kernel bug, so it
+ * panics with a description of the fault.
+ * @param cause exception cause (scause)
+ * @param tfr trap frame of the faulting code
+ */
 extern void handle_smode_exception(unsigned int cause, struct trap_frame * tfr);
+
+/**
+ * @brief Handles an exception taken in U-mode: system calls go to
+ * handle_syscall(), page faults in lazy regions map a page, and anything else
+ * kills the process.
+ * @param cause exception cause (scause)
+ * @param tfr trap frame of the user program
+ */
 extern void handle_umode_exception(unsigned int cause, struct trap_frame * tfr);
 
 // IMPORTED FUNCTION DECLARATIONS
@@ -39,6 +53,7 @@ static void excp_message(char * buf, size_t size, unsigned int cause,
 // INTERNAL GLOBAL VARIABLES
 //
 
+/// Description of each exception cause, for fault messages
 static const char * const excp_names[] = {
 	[RISCV_SCAUSE_INSTR_ADDR_MISALIGNED] = "Misaligned instruction address",
 	[RISCV_SCAUSE_INSTR_ACCESS_FAULT] = "Instruction access fault",

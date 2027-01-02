@@ -11,6 +11,13 @@
 #include "fsinfo.h"
 #include "util.h"
 
+/**
+ * Entry point. Copies source to target (or into target, if it is a directory).
+ * Prints a usage line unless given exactly two arguments.
+ *
+ * @param argc number of arguments, including the program name
+ * @param argv program name, source and target
+ */
 void main(int argc, char ** argv) {
     struct fsinfo info;
     char target[256];

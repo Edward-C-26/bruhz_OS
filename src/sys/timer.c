@@ -22,11 +22,13 @@
 // EXPORTED GLOBAL VARIABLE DEFINITIONS
 // 
 
+/// Set to 1 by timer_init()
 char timer_initialized = 0;
 
-// INTERNVAL GLOBAL VARIABLE DEFINITIONS
+// INTERNAL GLOBAL VARIABLE DEFINITIONS
 //
 
+/// Sleeping alarms, in order of wake-up time
 static struct alarm * sleep_list;
 
 // INTERNAL FUNCTION DECLARATIONS
@@ -35,6 +37,9 @@ static struct alarm * sleep_list;
 // EXPORTED FUNCTION DEFINITIONS
 //
 
+/**
+ * Initializes the timer with no alarm pending (stimecmp at its maximum).
+ */
 void timer_init(void) {
     set_stcmp(UINT64_MAX);
     timer_initialized = 1;
@@ -163,33 +168,70 @@ void alarm_sleep(struct alarm * al, unsigned long long tcnt) {
     return;
 }
 
-// Resets the alarm so that the next sleep increment is relative to the time
-// alarm_reset is called.
-
+/**
+ * Resets the alarm so that the next sleep increment is relative to the time
+ * alarm_reset is called.
+ *
+ * @param al alarm to reset
+ */
 void alarm_reset(struct alarm * al) {
     al->twake = rdtime();
 }
 
+/**
+ * Sleeps until @p sec seconds after the alarm's last wake-up time (see
+ * alarm_sleep()).
+ *
+ * @param al alarm
+ * @param sec seconds
+ */
 void alarm_sleep_sec(struct alarm * al, unsigned int sec) {
     alarm_sleep(al, sec * TIMER_FREQ);
 }
 
+/**
+ * Sleeps until @p ms milliseconds after the alarm's last wake-up time.
+ *
+ * @param al alarm
+ * @param ms milliseconds
+ */
 void alarm_sleep_ms(struct alarm * al, unsigned long ms) {
     alarm_sleep(al, ms * (TIMER_FREQ / 1000));
 }
 
+/**
+ * Sleeps until @p us microseconds after the alarm's last wake-up time.
+ *
+ * @param al alarm
+ * @param us microseconds
+ */
 void alarm_sleep_us(struct alarm * al, unsigned long us) {
     alarm_sleep(al, us * (TIMER_FREQ / 1000 / 1000));
 }
 
+/**
+ * Puts the running thread to sleep for a number of seconds.
+ *
+ * @param sec seconds
+ */
 void sleep_sec(unsigned int sec) {
     sleep_ms(1000UL * sec);
 }
 
+/**
+ * Puts the running thread to sleep for a number of milliseconds.
+ *
+ * @param ms milliseconds
+ */
 void sleep_ms(unsigned long ms) {
     sleep_us(1000UL * ms);
 }
 
+/**
+ * Puts the running thread to sleep for a number of microseconds.
+ *
+ * @param us microseconds
+ */
 void sleep_us(unsigned long us) {
     struct alarm al;
 

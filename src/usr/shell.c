@@ -29,18 +29,18 @@
 #include "io.h"
 #include "util.h"
 
-#define LINE_MAX    256
-#define ARGS_MAX    16
-#define PATH_BUF    256
+#define LINE_MAX    256     ///< longest command line
+#define ARGS_MAX    16      ///< most words in a command
+#define PATH_BUF    256     ///< size of path buffers
 
-// Parsed command line
+/** @brief Parsed command line */
 struct command {
-    int argc;
-    char * argv[ARGS_MAX + 1];
-    char * out_file;    // > or >> target
-    int append;         // 1 for >>
-    char * in_file;     // < source
-    char buf[2 * LINE_MAX]; // the words, each null-terminated (at most one NUL per input char)
+    int argc;                   ///< number of words
+    char * argv[ARGS_MAX + 1];  ///< the words, then NULL
+    char * out_file;    ///< > or >> target
+    int append;         ///< 1 for >>
+    char * in_file;     ///< < source
+    char buf[2 * LINE_MAX]; ///< the words, each null-terminated (at most one NUL per input char)
 };
 
 static void run_shell(void);

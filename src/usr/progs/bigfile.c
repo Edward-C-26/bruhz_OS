@@ -12,7 +12,7 @@
 #include "io.h"
 #include "util.h"
 
-#define CHUNK 4096
+#define CHUNK 4096  ///< bytes written or checked per system call
 
 /**
  * @param pos Byte position in the file
@@ -22,6 +22,14 @@ static char pattern(unsigned long pos) {
     return (char)((pos ^ (pos >> 9) ^ (pos >> 17)) & 0xFF);
 }
 
+/**
+ * Entry point. "write name MB" (re)creates the file with MB megabytes of the
+ * pattern; "check name" reads it back and reports the first wrong byte.
+ *
+ * @param argc number of arguments, including the program name
+ * @param argv program name, "write" or "check", the file name, and for write
+ *        the size in megabytes
+ */
 void main(int argc, char ** argv) {
     static char buf[CHUNK];
 

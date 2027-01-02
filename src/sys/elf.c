@@ -11,96 +11,98 @@
 #include "assert.h"
 #include "error.h"
 
-//M: need heap.h for kmalloc
+// need heap.h for kmalloc
 #include "heap.h"
 
 #include <stdint.h>
 
-// Offsets into e_ident
+// Offsets into e_ident
 
-#define EI_CLASS        4   
-#define EI_DATA         5
-#define EI_VERSION      6
-#define EI_OSABI        7
-#define EI_ABIVERSION   8   
-#define EI_PAD          9  
+#define EI_CLASS        4   ///< 32- or 64-bit (ELFCLASS*)
+#define EI_DATA         5   ///< byte order (ELFDATA*)
+#define EI_VERSION      6   ///< ELF version (EV_*)
+#define EI_OSABI        7   ///< target OS ABI
+#define EI_ABIVERSION   8   ///< ABI version
+#define EI_PAD          9   ///< start of padding
 
 
-// ELF header e_ident[EI_CLASS] values
+// ELF header e_ident[EI_CLASS] values
 
-#define ELFCLASSNONE 0
-#define ELFCLASS32 1
-#define ELFCLASS64 2
+#define ELFCLASSNONE 0  ///< invalid class
+#define ELFCLASS32 1    ///< 32-bit objects
+#define ELFCLASS64 2    ///< 64-bit objects
 
-// ELF header e_ident[EI_DATA] values
+// ELF header e_ident[EI_DATA] values
 
-#define ELFDATANONE 0
-#define ELFDATA2LSB 1
-#define ELFDATA2MSB 2
+#define ELFDATANONE 0   ///< invalid byte order
+#define ELFDATA2LSB 1   ///< little-endian
+#define ELFDATA2MSB 2   ///< big-endian
 
-// ELF header e_ident[EI_VERSION] values
+// ELF header e_ident[EI_VERSION] values
 
-#define EV_NONE     0
-#define EV_CURRENT  1
+#define EV_NONE     0   ///< invalid version
+#define EV_CURRENT  1   ///< current version
 
-// ELF header e_type values
-
+/** @brief ELF header e_type values */
 enum elf_et {
-    ET_NONE = 0,
-    ET_REL,
-    ET_EXEC,
-    ET_DYN,
-    ET_CORE
+    ET_NONE = 0,    ///< no file type
+    ET_REL,         ///< relocatable object
+    ET_EXEC,        ///< executable
+    ET_DYN,         ///< shared object
+    ET_CORE         ///< core dump
 };
 
+/** @brief ELF64 file header, at offset 0 of the file */
 struct elf64_ehdr {
-    unsigned char e_ident[16];
-    uint16_t e_type;
-    uint16_t e_machine;
-    uint32_t e_version;
-    uint64_t e_entry;
-    uint64_t e_phoff;
-    uint64_t e_shoff; 
-    uint32_t e_flags; 
-    uint16_t e_ehsize; 
-    uint16_t e_phentsize; 
-    uint16_t e_phnum; 
-    uint16_t e_shentsize; 
-    uint16_t e_shnum;
-    uint16_t e_shstrndx;
+    unsigned char e_ident[16];  ///< magic number and EI_* fields
+    uint16_t e_type;        ///< file type (elf_et)
+    uint16_t e_machine;     ///< target architecture (EM_*)
+    uint32_t e_version;     ///< ELF version
+    uint64_t e_entry;       ///< entry point address
+    uint64_t e_phoff;       ///< file offset of the program header table
+    uint64_t e_shoff;       ///< file offset of the section header table
+    uint32_t e_flags;       ///< architecture flags
+    uint16_t e_ehsize;      ///< size of this header
+    uint16_t e_phentsize;   ///< size of one program header
+    uint16_t e_phnum;       ///< number of program headers
+    uint16_t e_shentsize;   ///< size of one section header
+    uint16_t e_shnum;       ///< number of section headers
+    uint16_t e_shstrndx;    ///< index of the section name string table
 };
 
+/** @brief Program header p_type values */
 enum elf_pt {
-	PT_NULL = 0, 
-	PT_LOAD,
-	PT_DYNAMIC,
-	PT_INTERP,
-	PT_NOTE,
-	PT_SHLIB,
-	PT_PHDR,
-	PT_TLS
+	PT_NULL = 0,    ///< unused entry
+	PT_LOAD,        ///< segment to load into memory
+	PT_DYNAMIC,     ///< dynamic linking information
+	PT_INTERP,      ///< path of an interpreter
+	PT_NOTE,        ///< auxiliary information
+	PT_SHLIB,       ///< reserved
+	PT_PHDR,        ///< the program header table itself
+	PT_TLS          ///< thread-local storage template
 };
 
-// Program header p_flags bits
+// Program header p_flags bits
 
-#define PF_X 0x1
-#define PF_W 0x2
-#define PF_R 0x4
+#define PF_X 0x1    ///< segment is executable
+#define PF_W 0x2    ///< segment is writable
+#define PF_R 0x4    ///< segment is readable
 
+/** @brief ELF64 program header: describes one segment */
 struct elf64_phdr {
-    uint32_t p_type;
-    uint32_t p_flags;
-    uint64_t p_offset;
-    uint64_t p_vaddr;
-    uint64_t p_paddr;
-    uint64_t p_filesz;
-    uint64_t p_memsz;
-    uint64_t p_align;
+    uint32_t p_type;    ///< segment type (elf_pt)
+    uint32_t p_flags;   ///< PF_* permission bits
+    uint64_t p_offset;  ///< file offset of the segment's data
+    uint64_t p_vaddr;   ///< virtual address to load it at
+    uint64_t p_paddr;   ///< physical address (unused)
+    uint64_t p_filesz;  ///< bytes of data in the file
+    uint64_t p_memsz;   ///< bytes in memory (the rest is zeroed)
+    uint64_t p_align;   ///< alignment
 };
 
-// ELF header e_machine values (short list)
+// ELF header e_machine values (short list)
 
-#define  EM_RISCV   243
+#define  EM_RISCV   243 ///< RISC-V
 
 // INTERNAL FUNCTION DECLARATIONS
 //
@@ -130,10 +132,19 @@ int elf_checks(struct io * elfio) {
     return result;
 }
 
-// Loads a validated ELF file into the active memory space, returning the entry
-// point through eptr. The checks are done by elf_read_headers (the same ones
-// elf_checks runs); what can still fail here is allocation and reading the
-// segment data. On failure all of user memory is unmapped and freed.
+/**
+ * Loads a validated ELF file into the active memory space, returning the entry
+ * point through eptr. The checks are done by elf_read_headers (the same ones
+ * elf_checks runs); what can still fail here is allocation and reading the
+ * segment data. On failure all of user memory is unmapped and freed.
+ *
+ * @param elfio The IO object of the executable
+ * @param mtag unused: the segments go into the active memory space
+ * @param eptr where to put the entry point
+ * @param sptr optional; set to 0 (the caller sets up the stack)
+ *
+ * @return int: 0 on success, negative error code otherwise
+ */
 int elf_load(struct io * elfio, mtag_t mtag, uintptr_t * eptr, uintptr_t * sptr) {
     struct elf64_ehdr elf_header;
     struct elf64_phdr *program_headers = NULL;
@@ -242,7 +253,7 @@ static int elf_read_headers(struct io * elfio, struct elf64_ehdr * ehdr, struct 
 
     // read and validate elf header
 
-    //M: vioblk and memio have no read function, must be readat
+    // vioblk and memio have no read function, must be readat
     read_result = ioreadat(elfio, 0, ehdr, sizeof(*ehdr));
     if (read_result != sizeof(*ehdr)) {
         kprintf("ELF Error: Failed to read ELF header.\n");

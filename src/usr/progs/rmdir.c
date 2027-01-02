@@ -7,6 +7,12 @@
 #include "syscall.h"
 #include "util.h"
 
+/**
+ * Entry point. Removes each named directory, which must be empty.
+ *
+ * @param argc number of arguments, including the program name
+ * @param argv program name followed by the directories
+ */
 void main(int argc, char ** argv) {
     if (argc < 2)
         printf("usage: rmdir dir...\n");

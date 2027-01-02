@@ -19,9 +19,15 @@
 #include "memory.h"
 #include "process.h"
 
+/// Distance between the register blocks of consecutive VirtIO MMIO slots
 #define VIRTIO_MMIO_STEP (VIRTIO1_MMIO_BASE-VIRTIO0_MMIO_BASE)
-extern char _kimg_end[]; 
+extern char _kimg_end[]; ///< end of the kernel image (kernel.ld)
 
+/**
+ * Kernel entry point, called from start.s. Initializes the kernel managers,
+ * attaches the devices, mounts KTFS from the first vioblk device and execs
+ * /shell.elf as the first user program. Panics if any of these fails.
+ */
 void main(void) {
     struct io *blkio;
     //struct io *termio;

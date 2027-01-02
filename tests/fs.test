@@ -244,3 +244,21 @@ $ crash
 ~ FAIL
 $ ls /
 | bin
+
+# #10: several handles on one file share one in-memory inode, so each sees the
+# others' writes and size, a write through a handle opened before the file grew
+# does not start a new file (leaking the old blocks), and link counts changed
+# while a file is open are kept. The check after the run shows nothing leaked
+$ sharefile
+| sharefile: done, 0 failed
+~ FAIL
+$ ls /
+| bin
+~ share
+
+# Pipes: _pipe picks two free fds, a read returns what is in the pipe, data
+# larger than the one-page buffer arrives whole, closing the write end gives
+# end of file (0), and closing either end wakes a process waiting on the other
+$ pipetest
+| pipetest: done, 0 failed
+~ FAIL

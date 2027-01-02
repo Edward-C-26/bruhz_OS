@@ -39,20 +39,20 @@ the result.
 
 ### P1: several programs, out of memory
 
-- [ ] #10 Two handles on the same file keep separate inode copies, and separate seekio `end` values. One grows the file, the other writes the old inode back: data lost, blocks leaked. Use one shared in-memory inode per inode number (then `ktfs_open_node_count` becomes a reference count on it)
+- [X] #10 Two handles on the same file kept separate inode copies, and separate seekio `end` values. One grew the file, the other wrote the old inode back: data lost, blocks leaked. Fixed: open handles share one in-memory inode per inode number (`struct ktfs_node` in `src/sys/ktfs.c`, with a reference count and a lock); each `ktfs_file` keeps only its position. While an inode is open its node is the authoritative copy: `ktfs_read_inode` returns it and `ktfs_write_inode` updates it before writing to disk, so a link, delete or rename done while the file is open keeps its link count (the old `ktfs_sync_nlink` is gone). `ktfs_open_node_count` is the node's reference count, and the last close frees an orphan. `seekio` no longer keeps `end`: it asks the file each time, so a handle opened before the file grew sees the new size, and a write that another handle already covered does not try to shrink the file. Tested by `sharefile` in `fs.test` (handles opened before a write, a stale write at offset 0, alternating appends, link/delete/rename while open, a child appending, 8 handles closed in mixed order; `ktfs.py check` finds nothing leaked)
 - [ ] #14 `sysread`/`syswrite` retry a failed call as `readat`/`writeat` at offset 0, which can overwrite the start of a file (`src/sys/syscall.c:487`, `:555`). They also turn every error into `-EINVAL`
 - [ ] #15 Out of memory: `alloc_and_map_range` doesn't check for a failed allocation and maps onto physical address 0 (`src/sys/memory.c:517`); unchecked `kmalloc` in `create_cache`, `create_memory_io`, `process_fork` and the vioblk bounce buffer; vioblk leaks the bounce buffer on an I/O error (`src/sys/dev/vioblk.c:443`)
 - [ ] #16 `process_fork` cleanup: if cloning the address space fails, the child thread has already been started with no process, and it waits on a condition variable on the parent's stack; the child reads the parent's trap frame in place, which only works without preemption. Do everything that can fail before `thread_spawn`
 - [ ] #17 Every process that exits or is killed leaks its page tables: `discard_active_mspace` → `reset_active_mspace` → `unmap_and_free_range` frees only the leaf pages, never the L1/L0 tables for user memory or the root table `clone_active_mspace` made (`src/sys/memory.c`). That is a few pages per fork (more for a big heap or stack). Free them when the memory space is discarded
-- [ ] #11 File I/O isn't safe with two processes at once: `readat`/`writeat` take only the per-file lock, the cache returns `-EINVAL` for a block already in use and doesn't reserve a slot before reading on a miss, and `vioblk` has one request structure with no lock
-- [ ] #13 Pipes: `rio_read` uses `offsetof(struct pipe, wio)` instead of `rio` (`src/sys/io.c:627`); it returns -1 instead of 0 at end of file, drops buffered data when the writer closes, blocks until the whole buffer is full, and close never wakes a waiting reader or writer (needed before shell pipes, see Extensions)
+- [ ] #11 File I/O isn't safe with two processes at once: `readat`/`writeat` take only the inode's lock (handles on the same file are serialized since #10, different files are not), the cache returns `-EINVAL` for a block already in use and doesn't reserve a slot before reading on a miss, and `vioblk` has one request structure with no lock
+- [X] #13 Pipes: `rio_read` used `offsetof(struct pipe, wio)` instead of `rio`; it returned -1 instead of 0 at end of file, dropped buffered data when the writer closed, blocked until the whole buffer was full, and close never woke a waiting reader or writer (needed before shell pipes, see Extensions). Fixed (`src/sys/io.c`): `rio_read` finds the pipe from `rio` (the old offset made `rbuf_getc` read a garbage buffer pointer, so any read from a pipe panicked the kernel), waits only while the pipe is empty and the writer is open, returns the bytes there (up to the buffer size), and returns 0 once the pipe is empty and the writer closed, so bytes written before the close are still read. `wio_close` and `rio_close` broadcast the other end's condition, so a blocked reader sees end of file and a blocked writer gets `-EPIPE` (or the count written so far). Also: `_pipe` with both fds negative always failed with `-EBADFD`, since both searches picked the same (last) free fd; `syspipe` now takes the lowest free fd, a different one for the read end, and writes the fds back only once the pipe exists. `create_pipe` returns `-ENOMEM` instead of using a NULL buffer page. A write after the reader closed still reaches user code as `-EINVAL`, not `-EPIPE` (#14). Tested by `pipetest` in `fs.test`
 - [ ] ELF segment pages are not fully zeroed (padding before the segment start and after its end), so a program can see an earlier process's data. Lazy heap and stack pages are zeroed since #6
 
 ### P2: edge cases and speed
 
 - [ ] #12 The cache is write-through: every dirty release writes to disk right away (`src/sys/cache.c:133`), so `cache_flush` does almost nothing and growing a file is slow. Write back on eviction or flush instead
 - [ ] `elf_load`: check `p_filesz <= p_memsz`; reject an entry point outside user memory instead of only warning
-- [ ] `ktfs_open` releases the global lock between lookup and reading the inode (a delete can land in between)
+- [X] `ktfs_open` released the global lock between lookup and reading the inode (a delete could land in between). Fixed with #10: it holds the lock until the handle holds its node
 - [ ] `ktfs_find_free_block` gives up on the rest of a bitmap block when it hits a free metadata bit
 - [ ] `ktfs_mount` error path sets `ktfs_cache = NULL` without freeing the cache
 - [ ] `ktfs_stat("/bin/")` returns the name `"/"`
@@ -66,7 +66,7 @@ the result.
 - [ ] Stop committing build outputs (`kernel.elf`, `ktfs.raw`, `src/usr/bin/*.elf`, Doom files) and `.DS_Store`; fix the stale `src/kernel/kernel.elf` entry in `.gitignore`
 - [ ] Remove dead Makefile parts: `T_OBJS` and `kernel_test.elf` in `src/sys/Makefile`; targets for missing sources (`sysArg_test.c`, `testing.c`) in `src/usr/Makefile`
 - [ ] Rename `trekio` in `main.c` (it is the shell's terminal now)
-- [ ] Document old code to shrink `.github/doxygen-baseline.txt` (run `make lint`, then `util/doc-lint.sh --update`)
+- [ ] Document old code to shrink `.github/doxygen-baseline.txt` (run `make lint`, then `util/doc-lint.sh --update`). Every `.c` file is done (1079 warnings down to 476, none in `.c` files); what is left is in the headers, mostly `dev/virtio.h` (146), `riscv.h` (53), `ktfs.h` (44), `trap.h` and `conf.h` (37 each)
 - [ ] The Makefiles do not track header dependencies: after changing a header (for example `struct process` in `process.h`) the objects that include it are not rebuilt, and the kernel can run with mismatched structs. Add `-MMD -MP` and include the `.d` files (until then, `make -C src/sys clean` after a header change)
 
 ---
@@ -94,7 +94,7 @@ because the shell parser (`src/usr/shell.c:147`) only handles `>`, `>>` and
 `<`. The kernel already has `_pipe`. Until there are filter programs,
 `a | b` gives about the same as `a > tmp` then `b < tmp`.
 
-- [ ] Fix the kernel pipe bugs first (Fix #13), or `echo hi | cat` hangs or prints nothing
+- [X] Fix the kernel pipe bugs first (Fix #13), or `echo hi | cat` hangs or prints nothing
 - [ ] Shell: split the line at `|`, call `_pipe`, fork each side, `dup` the write end onto fd 1 on the left and the read end onto fd 0 on the right, close the unused ends everywhere (or the reader never sees end of file), wait for both
 - [ ] Test: `echo hi | cat`, `ls /bin | wc`, a pipe whose writer exits before the reader starts
 
@@ -112,7 +112,7 @@ Builds on KTFS v2. Steps 1 and 2 are the P1 fixes #10 and #12; do those
 first, since everything below assumes one in-memory inode per file and a
 write-back cache.
 
-- [ ] **1.** Shared in-memory inode table with reference counts (Fix #10): open handles point at it and keep only their position; the orphan count from Fix #2 becomes its reference count
+- [X] **1.** Shared in-memory inode table with reference counts (Fix #10): open handles point at it and keep only their position; the orphan count from Fix #2 becomes its reference count
 - [ ] **2.** Write-back block cache (Fix #12) and a `sync` command; flush on exit and shutdown
 - [ ] **3.** Speed: a free-block and free-inode hint in the superblock (no full bitmap scan), and read-ahead of the next block on sequential reads
 - [ ] **4.** VFS layer: a mount table and a `struct fs_ops` (lookup, open, readdir, stat, create, unlink...), so `fsopen` etc. call through it instead of straight into `ktfs_*`
@@ -200,8 +200,8 @@ as today. Uses what KTFS v2 already has (folders, long names, symlinks).
 | --- | --- |
 | Kernel | M-mode boot into S-mode, Sv39 paging, threads, processes with `fork`/`exec`/`wait`, the system calls listed on the \ref mainpage "main page", virtio block and RNG, UART and RTC drivers |
 | Shell | Own shell (`src/usr/shell.c`) with `help`, `echo`, `cd`, `pwd`, `exit` (the first shell restarts), `<`, `>`, `>>`; programs `ls`, `cat`, `rm`, `touch`, `cp`, `mv`, `ln`, `stat`, `mkdir`, `rmdir` in `/bin` |
-| KTFS v2 | Folders, hard and symbolic links, rename, created/modified times, 61-character names, triple-indirect blocks, inode count and disk size chosen by mkfs, format version in the superblock; a file deleted while open stays readable until its last close |
+| KTFS v2 | Folders, hard and symbolic links, rename, created/modified times, 61-character names, triple-indirect blocks, inode count and disk size chosen by mkfs, format version in the superblock; a file deleted while open stays readable until its last close; several handles on one file share one in-memory inode |
 | Tools | `util/ktfs.py` (mkfs, ls, add, cat, rm, mkdir, check), `make disk`, `make fsck` |
 | Testing | `make test`, `make test-big`, `make test-regress`; a kernel panic or failed assert fails the test; CI builds and tests every push (`fs.test`, `big.test`), plus a Doxygen lint (`make lint`) |
 | Web | The OS runs in the browser (QEMU as WebAssembly) on GitHub Pages, with these Doxygen docs (`make docs`) |
-| Fixed bugs | #1 open-file leak in `ktfs_open` (refcount starts at 0); #2 deleting a file that is still open (orphan inodes freed at the last close); #3 `make test` missed failed asserts; #4 `process_exit` freed the wrong process slot; #6 system calls trusted user pointers (they now return `-EFAULT`); #7 a fault in a user program panicked the kernel (it now kills the process); the physical page allocator never merged freed pages (its free list was sorted by size, so after a process freed many pages every allocation and free scanned thousands of one-page chunks), and `free_phys_page_count` had its loop condition inverted; `FIXME` comments removed from finished code |
+| Fixed bugs | #1 open-file leak in `ktfs_open` (refcount starts at 0); #2 deleting a file that is still open (orphan inodes freed at the last close); #3 `make test` missed failed asserts; #4 `process_exit` freed the wrong process slot; #6 system calls trusted user pointers (they now return `-EFAULT`); #7 a fault in a user program panicked the kernel (it now kills the process); #10 two handles on one file kept separate inode copies and lost data (they share one inode now); #13 pipes (reading one panicked the kernel, no end of file, no wake-up on close, `_pipe` could not choose fds); the user library's `iowrite` sent the start of the buffer again after a short write; `kfree(NULL)` panicked (it is a no-op now, so `kfree(kmalloc(0))` works); `ktfs_open` could race a delete between lookup and reading the inode; the physical page allocator never merged freed pages (its free list was sorted by size, so after a process freed many pages every allocation and free scanned thousands of one-page chunks), and `free_phys_page_count` had its loop condition inverted; `FIXME` comments removed from finished code |

@@ -27,7 +27,7 @@ endif
 
 # The shell and the file programs; `make disk` puts bin/shell.elf at / and the
 # rest in /bin (without the .elf suffix)
-PROGS = shell ls cat cp mkdir rmdir rm touch mv ln stat bigfile badptr memtest crash
+PROGS = shell ls cat cp mkdir rmdir rm touch mv ln stat bigfile badptr memtest crash sharefile pipetest
 
 ALL_TARGETS = $(PROGS:%=bin/%.elf)
 

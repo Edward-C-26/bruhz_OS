@@ -20,18 +20,18 @@ struct condition {
 	struct thread_list wait_list;
 };
 
-//MP3.1: Lock struct declaration
-//Contains a released condition variable and pointer to thread that owns lock
-//Contains a counter of the number of threads waiting on the lock and the number
-//of times the owner thread has claimed the lock
-//Also contains a next pointer to create the lock list for each thread
-//MP3.1 Create lock struct
+/**
+ * @brief A sleeping lock that its owner may claim more than once.
+ *
+ * Each thread keeps a list of the locks it holds (linked through @c next),
+ * so the locks can be released if the thread exits while holding them.
+ */
 struct lock {
-    struct condition released;
-    struct thread * owner;
-    struct lock * next;
-    uint16_t wait_num;
-    uint16_t claim_count;
+    struct condition released;  ///< broadcast when the lock becomes free
+    struct thread * owner;      ///< thread holding the lock, NULL when free
+    struct lock * next;         ///< next lock in the owner's list of held locks
+    uint16_t wait_num;          ///< threads waiting to claim the lock
+    uint16_t claim_count;       ///< times the owner has claimed it (recursive)
 };
 
 // EXPORTED FUNCTION DECLARATIONS
@@ -122,7 +122,7 @@ extern void condition_wait(struct condition * cond);
 
 extern void condition_broadcast(struct condition * cond);
 
-//MP 3.1 Declaration: Locks
+// Locks
 
 //This function creates a lock
 //The lock begins unclaimed, need to call lock_acquire() for a thread to claim it
@@ -147,7 +147,7 @@ extern void lock_acquire(struct lock * lock);
 //and owner keeps control of the lock.
 extern void lock_release(struct lock * lock);
 
-//MP 3.2 Declarations of Process Accomodations
+// Process support
 
 //Returns a pointer to the process struct of a thread's process
 extern struct process * thread_process(int tid);

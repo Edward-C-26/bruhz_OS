@@ -30,75 +30,80 @@
 //
 
 #ifndef UART_RBUFSZ
+/// Size of the receive and transmit ring buffers
 #define UART_RBUFSZ 64
 #endif
 
 #ifndef UART_INTR_PRIO
+/// PLIC priority of UART interrupts
 #define UART_INTR_PRIO 1
 #endif
 
 #ifndef UART_NAME
+/// Name the devices are registered under
 #define UART_NAME "uart"
 #endif
 
 // INTERNAL TYPE DEFINITIONS
 // 
 
+/** @brief NS8250 register layout; some offsets hold two registers chosen by LCR.DLAB */
 struct uart_regs {
     union {
-        char rbr; // DLAB=0 read
-        char thr; // DLAB=0 write
-        uint8_t dll; // DLAB=1
+        char rbr;       ///< receive buffer (DLAB=0, read)
+        char thr;       ///< transmit holding (DLAB=0, write)
+        uint8_t dll;    ///< divisor latch low byte (DLAB=1)
     };
     
     union {
-        uint8_t ier; // DLAB=0
-        uint8_t dlm; // DLAB=1
+        uint8_t ier;    ///< interrupt enable (DLAB=0)
+        uint8_t dlm;    ///< divisor latch high byte (DLAB=1)
     };
     
     union {
-        uint8_t iir; // read
-        uint8_t fcr; // write
+        uint8_t iir;    ///< interrupt identification (read)
+        uint8_t fcr;    ///< FIFO control (write)
     };
 
-    uint8_t lcr;
-    uint8_t mcr;
-    uint8_t lsr;
-    uint8_t msr;
-    uint8_t scr;
+    uint8_t lcr;    ///< line control
+    uint8_t mcr;    ///< modem control
+    uint8_t lsr;    ///< line status
+    uint8_t msr;    ///< modem status
+    uint8_t scr;    ///< scratch
 };
 
-#define LCR_DLAB (1 << 7)
-#define LSR_OE (1 << 1)
-#define LSR_DR (1 << 0)
-#define LSR_THRE (1 << 5)
-#define IER_DRIE (1 << 0)
-#define IER_THREIE (1 << 1)
+#define LCR_DLAB (1 << 7)   ///< LCR: divisor latch access
+#define LSR_OE (1 << 1)     ///< LSR: overrun error (a byte was lost)
+#define LSR_DR (1 << 0)     ///< LSR: data ready in rbr
+#define LSR_THRE (1 << 5)   ///< LSR: thr empty
+#define IER_DRIE (1 << 0)   ///< IER: data ready interrupt enable
+#define IER_THREIE (1 << 1) ///< IER: thr empty interrupt enable
 
+/** @brief Ring buffer of received or to-be-sent bytes */
 struct ringbuf {
-    unsigned int hpos; // head of queue (from where elements are removed)
-    unsigned int tpos; // tail of queue (where elements are inserted)
-    char data[UART_RBUFSZ];
+    unsigned int hpos;  ///< head of queue (from where elements are removed)
+    unsigned int tpos;  ///< tail of queue (where elements are inserted)
+    char data[UART_RBUFSZ]; ///< the bytes
 };
 
+/** @brief An interrupt-driven UART (not UART0, which the console polls) */
 struct uart_device {
-    volatile struct uart_regs * regs;
-    int irqno;
-    int instno;
+    volatile struct uart_regs * regs;   ///< MMIO registers
+    int irqno;      ///< PLIC interrupt source number
+    int instno;     ///< instance number from register_device()
 
-    struct io io;
+    struct io io;   ///< I/O endpoint; a reference count of 0 means closed
 
-    unsigned long rxovrcnt; // number of times OE was set
+    unsigned long rxovrcnt; ///< number of times OE was set
 
-    struct ringbuf rxbuf;
-    struct ringbuf txbuf;
+    struct ringbuf rxbuf;   ///< bytes received, waiting to be read
+    struct ringbuf txbuf;   ///< bytes written, waiting to be sent
 
-    //I added these condition variables to enable condition waiting for the UART
-    struct condition rxbuf_not_empty;
-    struct condition txbuf_not_full;
+    struct condition rxbuf_not_empty;   ///< broadcast by the ISR when a byte arrives
+    struct condition txbuf_not_full;    ///< broadcast by the ISR when a byte is sent
 };
 
-// INTERNAL FUNCTION DEFINITIONS
+// INTERNAL FUNCTION DEFINITIONS
 //
 
 static int uart_open(struct io ** ioptr, void * aux);
@@ -108,15 +113,54 @@ static long uart_write(struct io * io, const void * buf, long len);
 
 static void uart_isr(int srcno, void * driver_private);
 
+/**
+ * @brief Empties a ring buffer.
+ * @param rbuf ring buffer
+ */
 static void rbuf_init(struct ringbuf * rbuf);
+
+/**
+ * @brief Tells whether a ring buffer is empty.
+ * @param rbuf ring buffer
+ * @return 1 if empty, 0 otherwise
+ */
 static int rbuf_empty(const struct ringbuf * rbuf);
+
+/**
+ * @brief Tells whether a ring buffer is full (holds UART_RBUFSZ bytes).
+ * @param rbuf ring buffer
+ * @return 1 if full, 0 otherwise
+ */
 static int rbuf_full(const struct ringbuf * rbuf);
+
+/**
+ * @brief Adds a byte at the tail of a ring buffer. The caller checks that
+ * the buffer is not full.
+ * @param rbuf ring buffer
+ * @param c byte to add
+ */
 static void rbuf_putc(struct ringbuf * rbuf, char c);
+
+/**
+ * @brief Removes the byte at the head of a ring buffer. The caller checks
+ * that the buffer is not empty.
+ * @param rbuf ring buffer
+ * @return the byte removed
+ */
 static char rbuf_getc(struct ringbuf * rbuf);
 
-// EXPORTED FUNCTION DEFINITIONS
-// 
+// EXPORTED FUNCTION DEFINITIONS
+// 
 
+/**
+ * Creates a UART device and registers it as a "uart" device. UART0 is
+ * registered without an open function, since the console already uses it.
+ *
+ * @param mmio_base address of the UART's registers
+ * @param irqno PLIC interrupt source number
+ *
+ * @note Side effects: allocates the device and sets its baud rate divisor.
+ */
 void uart_attach(void * mmio_base, int irqno) {
     static const struct iointf uart_iointf = {
         .close = &uart_close,
@@ -381,8 +425,12 @@ char rbuf_getc(struct ringbuf * rbuf) {
 
 // The functions below provide polled uart input and output for the console.
 
+/// Registers of UART0, the console
 #define UART0 (*(volatile struct uart_regs*)UART0_MMIO_BASE)
 
+/**
+ * Sets up UART0 for polled console I/O: interrupts off, fastest baud rate.
+ */
 void console_device_init(void) {
     UART0.ier = 0x00;
 
@@ -400,6 +448,11 @@ void console_device_init(void) {
     UART0.lcr = 0;
 }
 
+/**
+ * Sends one byte on the console, spinning until the UART can take it.
+ *
+ * @param c byte to send
+ */
 void console_device_putc(char c) {
     // Spin until THR is empty
     while (!(UART0.lsr & LSR_THRE))
@@ -408,6 +461,11 @@ void console_device_putc(char c) {
     UART0.thr = c;
 }
 
+/**
+ * Reads one byte from the console, spinning until one arrives.
+ *
+ * @return the byte received
+ */
 char console_device_getc(void) {
     // Spin until RBR contains a byte
     while (!(UART0.lsr & LSR_DR))

@@ -27,18 +27,17 @@
 // INTERNAL TYPE DEFINITIONS
 // 
 
-//Struct that contains the 32-bit time_low and time_high registers for the rtc
+/** @brief Goldfish RTC registers: time in nanoseconds, read low word first */
 struct rtc_regs {
-  uint32_t time_low;
-  uint32_t time_high;
+  uint32_t time_low;    ///< low 32 bits (reading it latches time_high)
+  uint32_t time_high;   ///< high 32 bits
 };
 
-//Struct that contains pointers to the io struct and register struct for the rtc
-//Also contains instance number in case there are multiple devices
+/** @brief A real-time clock device */
 struct rtc_device {
-  struct rtc_regs * regs;
-  struct io io;
-  uint32_t inst;
+  struct rtc_regs * regs;   ///< MMIO registers
+  struct io io;             ///< I/O endpoint
+  uint32_t inst;            ///< instance number from register_device()
 };
 
 // INTERNAL FUNCTION DEFINITIONS
@@ -54,7 +53,7 @@ static uint64_t read_real_time(struct rtc_regs * regs);
 // INTERNAL GLOBAL VARIABLES
 //
 
-// Registers of the first attached RTC, used by rtc_seconds()
+/// Registers of the first attached RTC, used by rtc_seconds()
 static struct rtc_regs * rtc_first_regs = NULL;
 
 // EXPORTED FUNCTION DEFINITIONS

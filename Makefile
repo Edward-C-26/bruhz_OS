@@ -19,7 +19,7 @@ DISK = src/sys/ktfs.raw
 DISK_SIZE = 16M
 DISK_INODES = 256
 USR_BIN = src/usr/bin
-BIN_PROGS = ls cat cp mkdir rmdir rm touch mv ln stat bigfile badptr memtest crash
+BIN_PROGS = ls cat cp mkdir rmdir rm touch mv ln stat bigfile badptr memtest crash sharefile pipetest
 
 kernel:
 	$(MAKE) -C src/sys kernel.elf

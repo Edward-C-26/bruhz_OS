@@ -12,6 +12,13 @@
 #include "fsinfo.h"
 #include "util.h"
 
+/**
+ * Entry point. Makes a hard link, or with -s a symbolic link, named linkname that
+ * refers to target. Prints a usage line for the wrong number of arguments.
+ *
+ * @param argc number of arguments, including the program name
+ * @param argv program name, optional -s, target and linkname
+ */
 void main(int argc, char ** argv) {
     struct fsinfo info;
     char linkname[256];

@@ -1,6 +1,6 @@
 /**
  * @file vioblk.c
- * @brief VirtIO serial port (console)
+ * @brief VirtIO block device driver
  */
 
 #ifdef VIOBLK_TRACE
@@ -30,16 +30,18 @@
 // COMPILE-TIME PARAMETERS
 //
 
-//MP3.1: block device always works in 512 byte blocks even if block size set differently
 #ifndef VIOBLK_BLK_SIZE
+/// VirtIO sectors are always 512 bytes, even if the device's block size differs
 #define VIOBLK_BLK_SIZE 512
 #endif
 
 #ifndef VIOBLK_INTR_PRIO
+/// PLIC priority of the vioblk interrupt
 #define VIOBLK_INTR_PRIO 1
 #endif
 
 #ifndef VIOBLK_NAME
+/// Name the device is registered under
 #define VIOBLK_NAME "vioblk"
 #endif
 
@@ -48,89 +50,93 @@
 
 // VirtIO block device feature bits (number, *not* mask)
 
-#define VIRTIO_BLK_F_SIZE_MAX       1
-#define VIRTIO_BLK_F_SEG_MAX        2
-#define VIRTIO_BLK_F_GEOMETRY       4
-#define VIRTIO_BLK_F_RO             5
-#define VIRTIO_BLK_F_BLK_SIZE       6
-#define VIRTIO_BLK_F_FLUSH          9
-#define VIRTIO_BLK_F_TOPOLOGY       10
-#define VIRTIO_BLK_F_CONFIG_WCE     11
-#define VIRTIO_BLK_F_MQ             12
-#define VIRTIO_BLK_F_DISCARD        13
-#define VIRTIO_BLK_F_WRITE_ZEROES   14
+#define VIRTIO_BLK_F_SIZE_MAX       1   ///< device has a maximum segment size
+#define VIRTIO_BLK_F_SEG_MAX        2   ///< device has a maximum segment count
+#define VIRTIO_BLK_F_GEOMETRY       4   ///< device reports its disk geometry
+#define VIRTIO_BLK_F_RO             5   ///< device is read-only
+#define VIRTIO_BLK_F_BLK_SIZE       6   ///< device reports its block size
+#define VIRTIO_BLK_F_FLUSH          9   ///< device supports the flush command
+#define VIRTIO_BLK_F_TOPOLOGY       10  ///< device reports its topology
+#define VIRTIO_BLK_F_CONFIG_WCE     11  ///< writeback cache mode can be set
+#define VIRTIO_BLK_F_MQ             12  ///< device has several queues
+#define VIRTIO_BLK_F_DISCARD        13  ///< device supports discard
+#define VIRTIO_BLK_F_WRITE_ZEROES   14  ///< device supports write zeroes
 
-//MP3.1: Request types for the virtio block request struct
-#define VIRTIO_BLK_T_IN             0
-#define VIRTIO_BLK_T_OUT            1
-#define VIRTIO_BLK_T_FLUSH          4
-#define VIRTIO_BLK_T_GET_ID         8
-#define VIRTIO_BLK_T_GET_LIFETIME   10
-#define VIRTIO_BLK_T_DISCARD        11
-#define VIRTIO_BLK_T_WRITE_ZEROES   13
-#define VIRTIO_BLK_T_SECURE_ERASE   14
+// Request types for the virtio block request struct
+
+#define VIRTIO_BLK_T_IN             0   ///< read sectors
+#define VIRTIO_BLK_T_OUT            1   ///< write sectors
+#define VIRTIO_BLK_T_FLUSH          4   ///< flush the write cache
+#define VIRTIO_BLK_T_GET_ID         8   ///< read the device id string
+#define VIRTIO_BLK_T_GET_LIFETIME   10  ///< read device lifetime information
+#define VIRTIO_BLK_T_DISCARD        11  ///< discard sectors
+#define VIRTIO_BLK_T_WRITE_ZEROES   13  ///< write zeroes to sectors
+#define VIRTIO_BLK_T_SECURE_ERASE   14  ///< securely erase sectors
 
 
-//MP3.1: INTERNAL TYPE DEFINTITIONS
-//Create a struct for the vio block device, contains mmio regs, interupt request number
-//instance number, io, virtqueue, descriptor table, indirect descriptor table, block size
-//condition variable for data ready, and a lock.
+// INTERNAL TYPE DEFINITIONS
+//
+
+/**
+ * @brief A VirtIO block device. Each request is one indirect descriptor
+ * pointing to a three-entry table: request header, data buffer, status byte.
+ */
 struct vioblk_device {
-    volatile struct virtio_mmio_regs * regs;
-    int irqno;
-    int instno;
+    volatile struct virtio_mmio_regs * regs;    ///< MMIO registers
+    int irqno;      ///< PLIC interrupt source number
+    int instno;     ///< instance number from register_device()
 
-    struct io io;
+    struct io io;   ///< I/O endpoint; a reference count of 0 means closed
 
+    /** @brief The single-entry virtqueue */
     struct {
-        uint16_t last_used_idx;
+        uint16_t last_used_idx; ///< used.idx when the last request was sent
 
         union {
-            struct virtq_avail avail;
-            char _avail_filler[VIRTQ_AVAIL_SIZE(1)];
+            struct virtq_avail avail;   ///< available ring
+            char _avail_filler[VIRTQ_AVAIL_SIZE(1)]; ///< room for a one-entry ring
         };
 
         union {
-            volatile struct virtq_used used;
-            char _used_filler[VIRTQ_USED_SIZE(1)];
+            volatile struct virtq_used used;    ///< used ring
+            char _used_filler[VIRTQ_USED_SIZE(1)];   ///< room for a one-entry ring
         };
 
-        // The first descriptor is a regular descriptor and is the one used in
-        // the avail and used rings.
+        // The first descriptor is a regular descriptor and is the one used in
+        // the avail and used rings.
 
-        struct virtq_desc desc[1];
-    } vq;
+        struct virtq_desc desc[1];  ///< points to the indirect table indesc
+    } vq;   ///< virtqueue 0
 
-    //The buffer storing the indirect descriptors
-    struct virtq_desc indesc[3];
+    struct virtq_desc indesc[3];    ///< indirect descriptors: header, data, status
 
-    //struct to contain blk device request info
+    /** @brief Request header read by the device */
     struct {
-        uint32_t type;
-        uint32_t reserved;
-        uint64_t sector;
-    }req_info;
+        uint32_t type;      ///< VIRTIO_BLK_T_IN or VIRTIO_BLK_T_OUT
+        uint32_t reserved;  ///< must be zero
+        uint64_t sector;    ///< first 512-byte sector of the request
+    }req_info;  ///< header of the request in flight
 
-    //buffer of 1 byte to store status of vioblk request
-    uint8_t req_stat[1];
+    uint8_t req_stat[1];    ///< status byte the device writes (0 = OK)
 
-    //logical block size of the vioblk device
-    uint32_t blksz;
+    uint32_t blksz;         ///< logical block size of the device
 
-    //I added this condition variable to enable the vioblk driver to condition wait
-    struct condition data_ready;
+    struct condition data_ready;    ///< broadcast by the ISR when a request completes
 
     //I added a lock so that only one driver in all threads can access the device at once
     //struct lock using_lock;
 };
 
-//MP3.1: this struct is passed to the virtqueue by the driver
+/**
+ * @brief Layout of a whole VirtIO block request, as the specification gives
+ * it (the driver sends the parts through separate descriptors instead).
+ */
 struct virtio_blk_req{
-    uint32_t type;      //Request type
-    uint32_t reserved;
-    uint64_t sector;    //Offset to be multiplied by 512 to determine where reads and writes occur
-    uint8_t data[VIOBLK_BLK_SIZE];
-    uint8_t status;
+    uint32_t type;      ///< Request type (VIRTIO_BLK_T_*)
+    uint32_t reserved;  ///< must be zero
+    uint64_t sector;    ///< Offset to be multiplied by 512 to determine where reads and writes occur
+    uint8_t data[VIOBLK_BLK_SIZE];  ///< data read or written
+    uint8_t status;     ///< written by the device: 0 on success
 };
 
 // INTERNAL FUNCTION DECLARATIONS
@@ -185,11 +191,11 @@ void vioblk_attach(volatile struct virtio_mmio_regs * regs, int irqno) {
         return;
     }
     
-    //MP 3.1: Defined variables for features and result of feature negotiation
+    //Variables for features and result of feature negotiation
     virtio_featset_t enabled_features, wanted_features, needed_features;
     int result;
 
-    //MP 3.1: Signal device that we found a driver
+    //Signal device that we found a driver
     regs->status |= VIRTIO_STAT_DRIVER;
 
     // fence o,io
@@ -209,12 +215,11 @@ void vioblk_attach(volatile struct virtio_mmio_regs * regs, int irqno) {
         return;
     }
 
-    //MP 3.1: Create a vioblk struct and allocate memory for it
+    //Create a vioblk struct and allocate memory for it
     struct vioblk_device * viobdev;
     viobdev = kcalloc(1, sizeof(struct vioblk_device));
 
-    // If the device provides a block size, use it. Otherwise, use 512.
-    //MP 3.1: changed blksz to viobdev->blksz
+    // If the device provides a block size, use it. Otherwise, use 512.
     if (virtio_featset_test(enabled_features, VIRTIO_BLK_F_BLK_SIZE))
         viobdev->blksz = regs->config.blk.blk_size;
     else

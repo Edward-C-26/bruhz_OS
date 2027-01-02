@@ -15,21 +15,37 @@
 // INTERNAL FUNCTION DECLARATIONS
 // 
 
+/**
+ * @brief Output function for kvprintf(): writes a character to the console.
+ * @param c character to write
+ * @param aux unused
+ */
 static void vprintf_putc(char c, void * aux);
 
-// EXPORTED GLOBAL VARIABLES
+// EXPORTED GLOBAL VARIABLES
 //
 
+/// Set to 1 by console_init()
 char console_initialized = 0;
 
 // EXPORTED FUNCTION DEFINITIONS
 //
 
+/**
+ * Initializes the console device. Must be called before any other console
+ * function.
+ */
 void console_init(void) {
     console_device_init();
     console_initialized = 1;
 }
 
+/**
+ * Writes a character to the console, turning line endings into CR LF: a CR
+ * is followed by an LF, and an LF not after a CR is preceded by a CR.
+ *
+ * @param c character to write
+ */
 void kputc(char c) {
     static char cprev = '\0';
 
@@ -50,6 +66,12 @@ void kputc(char c) {
     cprev = c;
 }
 
+/**
+ * Reads a character from the console, waiting for one. CR, CR LF and LF all
+ * read as a single LF (newline).
+ *
+ * @return the character read
+ */
 char kgetc(void) {
     static char cprev = '\0';
     char c;
@@ -68,6 +90,12 @@ char kgetc(void) {
         return c;
 }
 
+/**
+ * Writes a string and a newline to the console, with interrupts disabled so
+ * the line is not mixed with other output.
+ *
+ * @param str string to write
+ */
 void kputs(const char * str) {
     int pie;
 
@@ -80,6 +108,15 @@ void kputs(const char * str) {
     restore_interrupts(pie);
 }
 
+/**
+ * Reads a line from the console, echoing it and handling backspace. Rings
+ * the bell when the buffer is full. The newline is not stored.
+ *
+ * @param buf where to put the line (always terminated)
+ * @param n size of @p buf
+ *
+ * @return @p buf
+ */
 char * kgetsn(char * buf, size_t n) {
 	char * p = buf;
 	char c;
@@ -117,6 +154,12 @@ char * kgetsn(char * buf, size_t n) {
 	}
 }
 
+/**
+ * Prints formatted text to the console (see vgprintf() for the formats).
+ *
+ * @param fmt format string
+ * @param ... values to format
+ */
 void kprintf(const char * fmt, ...) {
     va_list ap;
 
@@ -125,6 +168,13 @@ void kprintf(const char * fmt, ...) {
     va_end(ap);
 }
 
+/**
+ * Prints formatted text to the console, taking the values from a va_list.
+ * Interrupts are disabled while printing.
+ *
+ * @param fmt format string
+ * @param ap values to format
+ */
 void kvprintf(const char * fmt, va_list ap) {
     int pie;
 
@@ -133,6 +183,16 @@ void kvprintf(const char * fmt, va_list ap) {
     restore_interrupts(pie);
 }
 
+/**
+ * Prints a labeled message as one line: "label file:line: message". Used by
+ * the debug, trace and panic macros.
+ *
+ * @param label label such as "DEBUG" or "PANIC"
+ * @param src_flname source file name
+ * @param src_lineno source line number
+ * @param fmt format string
+ * @param ... values to format
+ */
 void klprintf (
     const char * label,
     const char * src_flname,
@@ -169,19 +229,28 @@ void vprintf_putc(char c, void * __attribute__ ((unused)) aux) {
 // working console, these should be defined elsewhere. There is an NS16550
 // implementation in dev/uart.c; link with dev/uart.o to get a working console.
 //
+// Doxygen skips these (@cond): they have the same names as the documented
+// functions in dev/uart.c, and would be merged with them.
+
+/// @cond WEAK_DEFAULTS
 
 extern void console_device_init(void) __attribute__ ((weak));
 extern void console_device_putc(char c) __attribute__ ((weak));
 extern char console_device_getc(void) __attribute__ ((weak));
 
+// Default console device initialization (weak): does nothing.
 void console_device_init(void) {
     // nothing
 }
 
+// Default console output (weak): discards the character.
 void console_device_putc(char c __attribute__ ((unused))) {
     // nothing
 }
 
+// Default console input (weak): panics, since there is no device to read.
 char console_device_getc(void) {
     panic("no getc");
 }
+
+/// @endcond

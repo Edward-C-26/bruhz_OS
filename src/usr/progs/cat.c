@@ -26,6 +26,13 @@ static void copy_out(int fd) {
     }
 }
 
+/**
+ * Entry point. Prints each named file to the console, or standard input (fd 0) when
+ * no file is named. A file that cannot be opened is reported and skipped.
+ *
+ * @param argc number of arguments, including the program name
+ * @param argv program name followed by the files to print
+ */
 void main(int argc, char ** argv) {
     if (argc < 2) {
         copy_out(0);

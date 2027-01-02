@@ -11,24 +11,59 @@
 // INTERNAL STRUCTURE DEFINITIONS
 // 
 
+/** @brief Where vsnprintf() writes next, passed to vsnprintf_putc() */
 struct vsnprintf_state {
-    char * pos;
-    size_t rem;
+    char * pos;     ///< next byte of the buffer to write
+    size_t rem;     ///< bytes left in the buffer, including room for the '\0'
 };
 
 // INTERNAL FUNCTION DECLARATIONS
 // 
 
+/**
+ * @brief Output function for vsnprintf(): stores a character in the buffer,
+ * or drops it if only room for the '\0' is left.
+ * @param c character to store
+ * @param aux the struct vsnprintf_state
+ */
 static void vsnprintf_putc(char c, void * aux);
 
+/**
+ * @brief Formats an unsigned integer, padded on the left to @p len characters.
+ * @param putcfn output function
+ * @param aux argument for @p putcfn
+ * @param val value to format
+ * @param base number base (2 to 36)
+ * @param zpad nonzero to pad with '0', 0 to pad with spaces
+ * @param len minimum field width
+ * @return number of characters output
+ */
 static size_t format_int (
     void (*putcfn)(char, void*), void * aux,
     uintmax_t val, unsigned int base, int zpad, unsigned int len);
 
+/**
+ * @brief Formats a string, padded on the right with spaces to @p len
+ * characters. A NULL string prints as "(null)".
+ * @param putcfn output function
+ * @param aux argument for @p putcfn
+ * @param s string to format
+ * @param len minimum field width
+ * @return number of characters output
+ */
 static size_t format_str (
     void (*putcfn)(char, void*), void * aux,
     const char * s, unsigned int len);
 
+/**
+ * @brief Formats a character, padded on the left with spaces to @p len
+ * characters.
+ * @param putcfn output function
+ * @param aux argument for @p putcfn
+ * @param c character to format
+ * @param len minimum field width
+ * @return number of characters output
+ */
 size_t format_char (
     void (*putcfn)(char, void*), void * aux,
     int c, unsigned int len);
@@ -36,6 +71,14 @@ size_t format_char (
 // EXPORTED FUNCTION DEFINITIONS
 // 
 
+/**
+ * Compares two strings. A NULL pointer compares before any string.
+ *
+ * @param s1 first string
+ * @param s2 second string
+ *
+ * @return -1, 0 or 1 as @p s1 is less than, equal to or greater than @p s2
+ */
 int strcmp(const char * s1, const char * s2) {
     // A null pointer compares before any non-null pointer
 
@@ -61,6 +104,16 @@ int strcmp(const char * s1, const char * s2) {
         return 0;
 }
 
+/**
+ * Compares at most @p n characters of two strings.
+ *
+ * @param s1 first string
+ * @param s2 second string
+ * @param n most characters to compare
+ *
+ * @return negative, 0 or positive as @p s1 is less than, equal to or greater
+ * than @p s2
+ */
 int strncmp(const char * s1, const char * s2, size_t n) {
   while (n != 0 && *s1 != '\0' && *s1 == *s2) {
     s1 += 1;
@@ -74,6 +127,13 @@ int strncmp(const char * s1, const char * s2, size_t n) {
     return 0;
 }
 
+/**
+ * Returns the length of a string.
+ *
+ * @param s string, or NULL
+ *
+ * @return number of characters before the '\0' (0 for NULL)
+ */
 size_t strlen(const char * s) {
     const char * p = s;
 
@@ -86,6 +146,16 @@ size_t strlen(const char * s) {
     return (p - s);
 }
 
+/**
+ * Copies at most @p n characters of a string. The copy is terminated only if
+ * @p src is shorter than @p n.
+ *
+ * @param dst destination buffer
+ * @param src string to copy
+ * @param n size of @p dst
+ *
+ * @return @p dst
+ */
 char * strncpy(char *dst, const char *src, size_t n) {
     char * orig_dst = dst;
 
@@ -102,6 +172,14 @@ char * strncpy(char *dst, const char *src, size_t n) {
     return orig_dst;
 }
 
+/**
+ * Finds the first occurrence of a character in a string.
+ *
+ * @param s string to search
+ * @param c character to find (not '\0')
+ *
+ * @return pointer to the character, or NULL if not found
+ */
 char * strchr(const char * s, int c) {
     while (*s != '\0') {
         if (*s == c)
@@ -112,6 +190,14 @@ char * strchr(const char * s, int c) {
     return NULL;
 }
 
+/**
+ * Finds the last occurrence of a character in a string.
+ *
+ * @param s string to search
+ * @param c character to find (not '\0')
+ *
+ * @return pointer to the character, or NULL if not found
+ */
 char * strrchr(const char * s, int c) {
     char * p = NULL;
 
@@ -124,6 +210,15 @@ char * strrchr(const char * s, int c) {
     return p;
 }
 
+/**
+ * Fills memory with a byte.
+ *
+ * @param s memory to fill
+ * @param c byte value
+ * @param n number of bytes
+ *
+ * @return @p s
+ */
 void * memset(void * s, int c, size_t n) {
   char * p = s;
 
@@ -135,6 +230,15 @@ void * memset(void * s, int c, size_t n) {
   return s;
 }
 
+/**
+ * Copies memory. The areas must not overlap.
+ *
+ * @param dst destination
+ * @param src source
+ * @param n number of bytes
+ *
+ * @return @p dst
+ */
 void * memcpy(void * restrict dst, const void * restrict src, size_t n) {
     const char * q = src;
     char *p = dst;
@@ -150,6 +254,15 @@ void * memcpy(void * restrict dst, const void * restrict src, size_t n) {
     return dst;
 }
 
+/**
+ * Compares two blocks of memory byte by byte.
+ *
+ * @param p1 first block
+ * @param p2 second block
+ * @param n number of bytes
+ *
+ * @return difference of the first differing bytes, or 0 if equal
+ */
 int memcmp(const void * p1, const void * p2, size_t n) {
     const uint8_t * u = p1;
     const uint8_t * v = p2;
@@ -165,6 +278,17 @@ int memcmp(const void * p1, const void * p2, size_t n) {
     return 0;
 }
 
+/**
+ * Converts a string to an unsigned long. Only bases 2 to 10 are supported.
+ * A leading '-' negates the result.
+ *
+ * @param str string to convert
+ * @param endptr if not NULL, set to the first character not converted (NULL
+ *        on error)
+ * @param base number base (2 to 10)
+ *
+ * @return the value, or -1UL for a NULL string or unsupported base
+ */
 unsigned long strtoul(const char * str, char ** endptr, int base) {
     unsigned long val = 0;
     int neg = 0;
@@ -202,6 +326,17 @@ unsigned long strtoul(const char * str, char ** endptr, int base) {
     return val;
 }
 
+/**
+ * Formats into a buffer (see vgprintf() for the formats). The result is
+ * always terminated if @p bufsz is not 0.
+ *
+ * @param buf buffer
+ * @param bufsz size of @p buf
+ * @param fmt format string
+ * @param ... values to format
+ *
+ * @return length of the full result, which may exceed what fit in @p buf
+ */
 size_t snprintf(char * buf, size_t bufsz, const char * fmt, ...) {
     va_list ap;
     size_t n;
@@ -212,6 +347,16 @@ size_t snprintf(char * buf, size_t bufsz, const char * fmt, ...) {
     return n;
 }
 
+/**
+ * Formats into a buffer, taking the values from a va_list (see snprintf()).
+ *
+ * @param buf buffer
+ * @param bufsz size of @p buf
+ * @param fmt format string
+ * @param ap values to format
+ *
+ * @return length of the full result, which may exceed what fit in @p buf
+ */
 size_t vsnprintf(char * buf, size_t bufsz, const char * fmt, va_list ap) {
     struct vsnprintf_state state;
     size_t n;
@@ -227,6 +372,18 @@ size_t vsnprintf(char * buf, size_t bufsz, const char * fmt, va_list ap) {
     return n;
 }
 
+/**
+ * Formats text and sends each character to an output function. Supports
+ * %d, %i, %u, %x, %s, %c, %p and %%, a field width with optional '0' padding,
+ * and 'l' length modifiers.
+ *
+ * @param putcfn called with each character and @p aux
+ * @param aux argument for @p putcfn
+ * @param fmt format string
+ * @param ap values to format
+ *
+ * @return number of characters output
+ */
 size_t vgprintf (
     void (*putcfn)(char, void*), void * aux,
     const char * fmt, va_list ap)

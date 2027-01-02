@@ -27,43 +27,59 @@
 // INTERNAL TYPE DEFINITIONS
 //
 
+/**
+ * @brief The in-memory copy of an open inode, shared by every open handle on it
+ *
+ * Every open handle on an inode points at the same node, so a write through one
+ * handle (new size, new blocks) is seen by all the others, and none of them can
+ * write an old copy of the inode back (Fix #10). While a node is in use it is the
+ * authoritative copy: ktfs_read_inode() returns it and ktfs_write_inode() updates
+ * it, then writes it through to disk.
+ */
+struct ktfs_node {
+    struct ktfs_inode inode;    ///< Inode contents, kept equal to the disk copy (written through)
+    uint16_t inode_num;         ///< Inode number (meaningful only while refcnt > 0)
+    int refcnt;                 ///< Open handles (ktfs_file slots) on this inode; 0 means the node is free
+    struct lock lock;           ///< Serializes reads, writes and growth of this inode's data
+};
+
+/**
+ * @brief One open handle: its position, and the inode it shares with other handles
+ */
 struct ktfs_file {
-    // io endpoint
-    struct io io;
-    // inode data
-    struct ktfs_inode inode;
-    // io num of this file
-    uint16_t inode_num;
-    // current position in file
-    unsigned long long pos;
-    // current state of file
-    int flags;
-    // lock on this file
-    struct lock lock;
+    struct io io;               ///< I/O endpoint (wrapped in a seekio by ktfs_open)
+    struct ktfs_node *node;     ///< Shared in-memory inode, NULL while the slot is free
+    unsigned long long pos;     ///< Position for IOCTL_GETPOS/SETPOS on this endpoint
+    int flags;                  ///< KTFS_FILE_IN_USE while the slot is taken
 };
 
 
 // GLOBAL/STATIC VARIABLES
 
-// Maximum number of files that can be open simultaneously
+/// Maximum number of files that can be open simultaneously
 #define KTFS_MAX_OPEN_FILES 64
 
-// Block pointers held by one indirect block (512 / 4 = 128)
+/// Block pointers held by one indirect block (512 / 4 = 128)
 #define KTFS_PTRS_PER_BLOCK (KTFS_BLKSZ / sizeof(uint32_t))
 
-// Cached superblock info
+/// Cached superblock info
 static struct ktfs_superblock ktfs_sb;
 
-// Pointer to the block cache instance
+/// Pointer to the block cache instance
 static struct cache* ktfs_cache = NULL;
 
-// Pool of structures for open files
+/// Pool of structures for open files
 static struct ktfs_file ktfs_open_files[KTFS_MAX_OPEN_FILES];
 
-// Lock for global filesystem state
+/// In-memory inodes of open files: at most one per open file, so the same size
+static struct ktfs_node ktfs_nodes[KTFS_MAX_OPEN_FILES];
+
+/// Lock for global filesystem state. It also guards ktfs_nodes and
+/// ktfs_open_files (taking and freeing entries). Lock order: this lock first,
+/// then a node's lock
 static struct lock ktfs_global_lock;
 
-// Filesystem mount status flag
+/// Filesystem mount status flag
 static int ktfs_mounted = 0;
 
 // INTERNAL FUNCTION DECLARATIONS
@@ -105,7 +121,6 @@ static int ktfs_free_inode_blocks(uint16_t inode_num, const struct ktfs_inode *i
 static long ktfs_inode_read(struct ktfs_inode *inode, unsigned long long pos, void *buf, long len);
 static long ktfs_inode_write(struct ktfs_inode *inode, unsigned long long pos, const void *buf, long len);
 static int ktfs_inode_extend(uint16_t inode_num, struct ktfs_inode *inode, unsigned long long new_size);
-static void ktfs_sync_nlink(uint16_t inode_num, struct ktfs_inode *inode);
 static int ktfs_alloc_inode(uint32_t flags, uint16_t *inode_num_out, struct ktfs_inode *inode_out);
 static int ktfs_release_inode(uint16_t inode_num, struct ktfs_inode *inode);
 static int ktfs_drop_link(uint16_t inode_num);
@@ -119,8 +134,11 @@ static int ktfs_lookup_parent(const char *path, uint16_t *parent_num_out, char *
 static void ktfs_fill_info(uint16_t inode_num, const struct ktfs_inode *inode, const char *name, struct fsinfo *info);
 static int ktfs_set_block_status(uint32_t block_num, int used);
 static int ktfs_open_node_count(uint16_t inode_num);
+static struct ktfs_node *ktfs_node_find(uint16_t inode_num);
+static int ktfs_node_get(uint16_t inode_num, struct ktfs_node **node_out);
+static void ktfs_node_put(struct ktfs_node *node);
 
-// IO interace declaration
+/// I/O interface of an open file (before ktfs_open wraps it in a seekio)
 static const struct iointf ktfs_file_iointf = {
     .close = ktfs_close,
     .read = NULL,
@@ -131,44 +149,57 @@ static const struct iointf ktfs_file_iointf = {
 };
 
 // FUNCTION ALIASES
-//
+// The fs* names declared in fs.h are the same functions as the ktfs_* ones.
 
+/** @copydoc ktfs_mount() */
 int fsmount(struct io * io)
     __attribute__ ((alias("ktfs_mount")));
 
+/** @copydoc ktfs_open() */
 int fsopen(const char * name, struct io ** ioptr)
     __attribute__ ((alias("ktfs_open")));
 
+/** @copydoc ktfs_flush() */
 int fsflush(void)
     __attribute__ ((alias("ktfs_flush")));
 
+/** @copydoc ktfs_create() */
 int fscreate(const char* name)
     __attribute__ ((alias("ktfs_create")));
 
+/** @copydoc ktfs_delete() */
 int fsdelete(const char* name)
     __attribute__ ((alias("ktfs_delete")));
 
+/** @copydoc ktfs_mkdir() */
 int fsmkdir(const char * path)
     __attribute__ ((alias("ktfs_mkdir")));
 
+/** @copydoc ktfs_rmdir() */
 int fsrmdir(const char * path)
     __attribute__ ((alias("ktfs_rmdir")));
 
+/** @copydoc ktfs_rename() */
 int fsrename(const char * oldpath, const char * newpath)
     __attribute__ ((alias("ktfs_rename")));
 
+/** @copydoc ktfs_link() */
 int fslink(const char * oldpath, const char * newpath)
     __attribute__ ((alias("ktfs_link")));
 
+/** @copydoc ktfs_symlink() */
 int fssymlink(const char * target, const char * linkpath)
     __attribute__ ((alias("ktfs_symlink")));
 
+/** @copydoc ktfs_readdir() */
 int fsreaddir(const char * path, int index, struct fsinfo * info)
     __attribute__ ((alias("ktfs_readdir")));
 
+/** @copydoc ktfs_stat() */
 int fsstat(const char * path, struct fsinfo * info)
     __attribute__ ((alias("ktfs_stat")));
 
+/** @copydoc ktfs_readlink() */
 long fsreadlink(const char * path, char * buf, long bufsz)
     __attribute__ ((alias("ktfs_readlink")));
 
@@ -225,6 +256,8 @@ int ktfs_mount(struct io * io)
     static int ktfs_lock_initialized = 0;
     if (!ktfs_lock_initialized) {
         lock_init(&ktfs_global_lock);
+        for (int i = 0; i < KTFS_MAX_OPEN_FILES; i++)
+            lock_init(&ktfs_nodes[i].lock);
         ktfs_lock_initialized = 1;
     }
 
@@ -345,7 +378,8 @@ static int ktfs_find_free_file_slot() {
 
 /**
  * Given the inode number, calculates disk block and proper offset
- * to the inode and read into given buffer
+ * to the inode and read into given buffer. If the inode is open, its shared
+ * in-memory copy is returned instead (it is the authoritative one).
  *
  * @param inode_num inode index
  * @param inode_out buffer for data to be put into
@@ -357,6 +391,13 @@ static int ktfs_find_free_file_slot() {
 static int ktfs_read_inode(uint16_t inode_num, struct ktfs_inode *inode_out) {
     // validate parameters
     if (inode_out == NULL) return -EINVAL;
+
+    // an open inode: the node is never older than the disk copy
+    struct ktfs_node *node = ktfs_node_find(inode_num);
+    if (node != NULL) {
+        memcpy(inode_out, &node->inode, sizeof(struct ktfs_inode));
+        return 0;
+    }
 
     // calculates which inode block contains given inode
     uint32_t inodes_per_block = KTFS_BLKSZ / sizeof(struct ktfs_inode); // 512 / 64 = 8
@@ -392,7 +433,10 @@ static int ktfs_read_inode(uint16_t inode_num, struct ktfs_inode *inode_out) {
 }
 
 /**
- * Writes provided inode data to inode table on disk through the block cache
+ * Writes provided inode data to inode table on disk through the block cache. If the
+ * inode is open, its shared in-memory copy is updated first, so open handles see the
+ * change (for example a link count from link or delete) and never write back an
+ * older copy.
  *
  * @param inode_num Index number of inode to write
  * @param inode_data Pointer to inode struct containing data to write
@@ -400,7 +444,7 @@ static int ktfs_read_inode(uint16_t inode_num, struct ktfs_inode *inode_out) {
  * @return int: 0 on success, error code on failure
  *
  * @note Side effects: Calls cache_get_block and cache_release_block, reads inode table block containing
- *       target inode and modifies it, may mark block as dirty
+ *       target inode and modifies it, may mark block as dirty, updates the open inode's node
  */
 static int ktfs_write_inode(uint16_t inode_num, struct ktfs_inode *inode_data) {
     // validate parameters
@@ -411,6 +455,12 @@ static int ktfs_write_inode(uint16_t inode_num, struct ktfs_inode *inode_data) {
         kprintf("KTFS Error: Write inode called but filesystem not mounted.\n");
         return -EIO;
     }
+
+    // update the open inode before anything can block, so a caller's read, change
+    // and write of it cannot interleave with another thread's
+    struct ktfs_node *node = ktfs_node_find(inode_num);
+    if (node != NULL && inode_data != &node->inode)
+        memcpy(&node->inode, inode_data, sizeof(struct ktfs_inode));
 
     // calculate which block contains inode and offset inside
     uint32_t inodes_per_block = KTFS_BLKSZ / sizeof(struct ktfs_inode);
@@ -774,15 +824,17 @@ static int ktfs_set_data_block_num(struct ktfs_inode *inode, uint16_t inode_num,
  *
  * @return int: 0 on success, error code on failure (-EISDIR for a directory)
  *
- * @note Side effects: Calls ktfs_lookup, calls ktfs_find_free_file_slot, calls ktfs_read_inode,
- *       accesses ktfs_open_files, holds and releases file lock, holds and releases
- *       global file system lock, populates ktfs_file struct, modifies value pointed to by ioptr
+ * @note Side effects: Calls ktfs_lookup, calls ktfs_find_free_file_slot, takes a reference on
+ *       the inode's shared node (reading the inode if it is not open yet), accesses
+ *       ktfs_open_files, holds and releases the global file system lock, populates
+ *       ktfs_file struct, modifies value pointed to by ioptr
  */
 int ktfs_open(const char * name, struct io ** ioptr) {
     int result = 0;
     uint16_t target_inode_num = 0;
     int file_slot_idx = -1;
     struct ktfs_file *kf = NULL;
+    struct ktfs_node *node = NULL;
     struct io *seekable_io = NULL;
 
     // validate parameters
@@ -797,6 +849,8 @@ int ktfs_open(const char * name, struct io ** ioptr) {
         return -EIO;
     }
 
+    // hold the global lock from the lookup until the handle holds its node, so a
+    // delete cannot free the inode in between (it sees the open and keeps an orphan)
     lock_acquire(&ktfs_global_lock);
 
     // find inode number given path
@@ -808,37 +862,23 @@ int ktfs_open(const char * name, struct io ** ioptr) {
 
     // allocate slot for file
     file_slot_idx = ktfs_find_free_file_slot();
-    lock_release(&ktfs_global_lock);
-
     if (file_slot_idx < 0) {
+        lock_release(&ktfs_global_lock);
         kprintf("KTFS Error: No free file slots available (max %d).\n", KTFS_MAX_OPEN_FILES);
         return -EMFILE;
     }
-
-    // get pointer to allocated slot
     kf = &ktfs_open_files[file_slot_idx];
 
-    // initialize file struct
-    lock_acquire(&kf->lock);
-
-    // read inode data for file
-    result = ktfs_read_inode(target_inode_num, &kf->inode);
-    if (result == 0 && (kf->inode.flags & KTFS_INODE_FLAG_DIR)) {
-        result = -EISDIR; // directories are read with readdir
-    }
+    // share the inode with other handles on it, or read it in (-EISDIR for a directory)
+    result = ktfs_node_get(target_inode_num, &node);
     if (result != 0) {
-        lock_release(&kf->lock);
-
-        // clear flag under the global lock
-        lock_acquire(&ktfs_global_lock);
         kf->flags = 0; // slot is free
         lock_release(&ktfs_global_lock);
-
-        return result; // propagate error
+        return result;
     }
 
     // initialize struct variables
-    kf->inode_num = target_inode_num;
+    kf->node = node;
     kf->pos = 0;
     kf->io.intf = &ktfs_file_iointf;
     kf->io.refcnt = 0;
@@ -847,9 +887,10 @@ int ktfs_open(const char * name, struct io ** ioptr) {
     seekable_io = create_seekable_io(&kf->io);
     if(seekable_io == NULL) {
         kprintf("KTFS Error: Failed to create seekable IO wrapper.\n");
-        lock_release(&kf->lock);
-        lock_acquire(&ktfs_global_lock);
         kf->flags = 0;
+        kf->node = NULL;
+        kf->io.intf = NULL;
+        ktfs_node_put(node);
         lock_release(&ktfs_global_lock);
         return -ENOMEM;
     }
@@ -857,19 +898,20 @@ int ktfs_open(const char * name, struct io ** ioptr) {
     // set output pointer
     *ioptr = seekable_io;
 
-    // release lock for current file
-    lock_release(&kf->lock);
+    lock_release(&ktfs_global_lock);
     return 0;
 }
 
 /**
  * Releases resources associated with an open KTFS file instance by
- * marking the corresponding slot in ktfs_open_files array as free. If this was
- * the last open instance of an orphan (deleted while open), frees the inode.
+ * marking the corresponding slot in ktfs_open_files array as free and dropping its
+ * reference on the shared node. If this was the last open instance of an orphan
+ * (deleted while open), frees the inode.
  *
  * @param io Pointer to the I/O endpoint structure being closed
  *
- * @note Side effects: modifies ktfs_open_files flag, acquires and releases the ktfs_global_lock
+ * @note Side effects: modifies ktfs_open_files flag, acquires and releases the ktfs_global_lock,
+ *       may free the node and the inode (ktfs_node_put)
  */
 void ktfs_close(struct io* io)
 {
@@ -898,19 +940,13 @@ void ktfs_close(struct io* io)
     }
 
     // mark slot as free and prevent use after close
+    struct ktfs_node *node = kf->node;
     kf->flags &= ~KTFS_FILE_IN_USE;
-
-    // last close of an orphan (deleted while open): free it now. Read the inode
-    // from disk, since kf->inode may hold an old nlink
-    struct ktfs_inode inode;
-    if (ktfs_open_node_count(kf->inode_num) == 0
-        && ktfs_read_inode(kf->inode_num, &inode) == 0
-        && (inode.flags & KTFS_INODE_FLAG_IN_USE) && inode.nlink == 0) {
-        ktfs_release_inode(kf->inode_num, &inode);
-        cache_flush(ktfs_cache);
-    }
-
+    kf->node = NULL;
     kf->io.intf = NULL;
+
+    // the last close of an orphan (deleted while open) frees it
+    if (node != NULL) ktfs_node_put(node);
 
     lock_release(&ktfs_global_lock);
 }
@@ -1054,26 +1090,12 @@ static long ktfs_inode_write(struct ktfs_inode *inode, unsigned long long pos, c
 }
 
 /**
- * Copies the link count from the on-disk inode into a cached copy. An open file keeps
- * its own copy of the inode, and links may be added or removed while it is open, so
- * the copy must not write a stale count back.
- *
- * @param inode_num Inode number
- * @param inode Cached inode to update
- *
- * @note Side effects: Reads the inode table
- */
-static void ktfs_sync_nlink(uint16_t inode_num, struct ktfs_inode *inode) {
-    struct ktfs_inode on_disk;
-    if (ktfs_read_inode(inode_num, &on_disk) == 0) inode->nlink = on_disk.nlink;
-}
-
-/**
  * Grows an inode to new_size bytes, allocating and zeroing every block the new
  * range needs, then writes the updated inode.
  *
  * @param inode_num Inode number
- * @param inode Inode struct to grow (updated in place)
+ * @param inode Inode struct to grow (updated in place). For an open inode this must be
+ *        its node's copy, or the node would be overwritten with this one
  * @param new_size New size in bytes, must be at least the current size
  *
  * @return int: 0 on success, error code otherwise
@@ -1087,8 +1109,6 @@ static int ktfs_inode_extend(uint16_t inode_num, struct ktfs_inode *inode, unsig
     if (new_size < current_size) return -EINVAL;
     if (new_size > 0xFFFFFFFFULL) return -EINVAL; // size is stored in 32 bits
     if (new_size == current_size) return 0;
-
-    ktfs_sync_nlink(inode_num, inode);
 
     // first block not yet covered by the file, and the block holding the new last byte
     uint32_t first_needed_block_idx = (uint32_t)((current_size + KTFS_BLKSZ - 1) / KTFS_BLKSZ);
@@ -1143,7 +1163,7 @@ static int ktfs_inode_extend(uint16_t inode_num, struct ktfs_inode *inode, unsig
  *
  * @return long: The number of bytes actually read, error code if failure occurs.
  *
- * @note Side effects: Acquires and releases file specific lock, calls ktfs_inode_read
+ * @note Side effects: Acquires and releases the shared node's lock, calls ktfs_inode_read
  */
 long ktfs_readat(struct io* io, unsigned long long pos, void * buf, long len)
 {
@@ -1168,17 +1188,17 @@ long ktfs_readat(struct io* io, unsigned long long pos, void * buf, long len)
         return -EIO;
     }
 
-    // acquire lock for this file instance and check file use
-    lock_acquire(&kf->lock);
-    if (!(kf->flags & KTFS_FILE_IN_USE)) {
-        lock_release(&kf->lock);
+    // check file use, then lock the inode shared with other handles on it
+    struct ktfs_node *node = kf->node;
+    if (!(kf->flags & KTFS_FILE_IN_USE) || node == NULL) {
         kprintf("KTFS Warning: ktfs_readat called on closed file slot.\n");
         return -EBADFD; // Bad file descriptor (closed)
     }
+    lock_acquire(&node->lock);
 
-    long total_bytes_read = ktfs_inode_read(&kf->inode, pos, buf, len);
+    long total_bytes_read = ktfs_inode_read(&node->inode, pos, buf, len);
 
-    lock_release(&kf->lock);
+    lock_release(&node->lock);
     return total_bytes_read;
 }
 
@@ -1194,7 +1214,8 @@ long ktfs_readat(struct io* io, unsigned long long pos, void * buf, long len)
  *
  * @return long: The number of bytes actually written, error code if failure occurs.
  *
- * @note Side effects: Acquires and releases file specific lock, calls ktfs_inode_write, writes the inode
+ * @note Side effects: Acquires and releases the shared node's lock, calls ktfs_inode_write,
+ *       writes the inode
  */
 long ktfs_writeat(struct io* io, unsigned long long pos, const void * buf, long len) {
     // validate parameters
@@ -1218,24 +1239,24 @@ long ktfs_writeat(struct io* io, unsigned long long pos, const void * buf, long 
         return -EIO;
     }
 
-    // acquire lock for file instance and check use flag
-    lock_acquire(&kf->lock);
-    if(!(kf->flags & KTFS_FILE_IN_USE)) {
-        lock_release(&kf->lock);
+    // check use flag, then lock the inode shared with other handles on it
+    struct ktfs_node *node = kf->node;
+    if(!(kf->flags & KTFS_FILE_IN_USE) || node == NULL) {
         kprintf("KTFS Warning: ktfs_writeat called on closed file slot.\n");
         return -EBADFD;
     }
+    lock_acquire(&node->lock);
 
-    long total_bytes_written = ktfs_inode_write(&kf->inode, pos, buf, len);
+    long total_bytes_written = ktfs_inode_write(&node->inode, pos, buf, len);
 
-    // record the modification time
+    // record the modification time (the node holds the current link count, so
+    // writing it back cannot undo a link or delete done while the file was open)
     if (total_bytes_written > 0) {
-        ktfs_sync_nlink(kf->inode_num, &kf->inode);
-        kf->inode.mtime = ktfs_now();
-        ktfs_write_inode(kf->inode_num, &kf->inode);
+        node->inode.mtime = ktfs_now();
+        ktfs_write_inode(node->inode_num, &node->inode);
     }
 
-    lock_release(&kf->lock);
+    lock_release(&node->lock);
     return total_bytes_written; // either returns bytes written or error code (negative)
 }
 
@@ -1252,7 +1273,7 @@ long ktfs_writeat(struct io* io, unsigned long long pos, const void * buf, long 
  *         block size for GETBLKSZ, negative error code on failure.
  *
  * @note Side effects: Can read or modify pos within `ktfs_file` struct,
- *       acquires and releases the file-specific lock, SETEND allocates blocks.
+ *       acquires and releases the shared node's lock, SETEND allocates blocks.
  */
 int ktfs_cntl(struct io *io, int cmd, void *arg) {
     int result = -ENOTSUP; // default to not supported
@@ -1268,17 +1289,17 @@ int ktfs_cntl(struct io *io, int cmd, void *arg) {
     struct ktfs_file *kf = (struct ktfs_file *)io;
 
     // SETEND allocates blocks from the shared bitmap; take the global lock first so
-    // the lock order (global, then file) matches delete and the other operations
+    // the lock order (global, then node) matches delete and the other operations
     if (cmd == IOCTL_SETEND) lock_acquire(&ktfs_global_lock);
 
-    // acquire lock, check if file descriptor is valid
-    lock_acquire(&kf->lock);
-    if (!(kf->flags & KTFS_FILE_IN_USE)) {
-        lock_release(&kf->lock);
+    // check if file descriptor is valid, then lock the shared inode
+    struct ktfs_node *node = kf->node;
+    if (!(kf->flags & KTFS_FILE_IN_USE) || node == NULL) {
         if (cmd == IOCTL_SETEND) lock_release(&ktfs_global_lock);
         kprintf("KTFS Warning: ktfs_file_cntl called on closed file slot.\n");
         return -EBADFD; // bad file descriptor (closed)
     }
+    lock_acquire(&node->lock);
 
     switch (cmd) {
         // get current file position
@@ -1304,7 +1325,7 @@ int ktfs_cntl(struct io *io, int cmd, void *arg) {
             if (arg == NULL) {
                 result = -EINVAL;
             } else {
-                *(unsigned long long *)arg = kf->inode.size;
+                *(unsigned long long *)arg = node->inode.size; // shared: includes other handles' writes
                 result = 0;
             }
             break;
@@ -1315,12 +1336,12 @@ int ktfs_cntl(struct io *io, int cmd, void *arg) {
                 break;
             }
             unsigned long long new_size = *(unsigned long long *)arg;
-            if (new_size < kf->inode.size) {
+            if (new_size < node->inode.size) {
                 kprintf("SETEND: Truncation not implemented.\n");
                 result = -ENOTSUP;
                 break;
             }
-            result = ktfs_inode_extend(kf->inode_num, &kf->inode, new_size);
+            result = ktfs_inode_extend(node->inode_num, &node->inode, new_size);
             break;
         }
         // files are byte-addressable
@@ -1334,7 +1355,7 @@ int ktfs_cntl(struct io *io, int cmd, void *arg) {
     }
 
     // release lock and return
-    lock_release(&kf->lock);
+    lock_release(&node->lock);
     if (cmd == IOCTL_SETEND) lock_release(&ktfs_global_lock);
     return result;
 }
@@ -1408,28 +1429,24 @@ static int ktfs_alloc_inode(uint32_t flags, uint16_t *inode_num_out, struct ktfs
 }
 
 /**
- * Frees an inode completely: closes open instances of it, frees its blocks and
- * zeroes the inode so it can be reused.
+ * Frees an inode completely: frees its blocks and zeroes the inode so it can be
+ * reused. The inode must not be open: an open inode whose last name is removed is
+ * kept as an orphan and freed by its last close (ktfs_node_put).
  *
  * @param inode_num Inode number
  * @param inode Current inode contents
  *
- * @return int: 0 on success, error code otherwise
+ * @return int: 0 on success, -EBUSY if the inode is open, error code otherwise
  *
- * @note Side effects: Closes open file slots, modifies bitmap and inode table
+ * @note Side effects: Modifies bitmap and inode table
  */
 static int ktfs_release_inode(uint16_t inode_num, struct ktfs_inode *inode) {
     int result;
 
-    // close open file descriptors
-    for(int i=0; i<KTFS_MAX_OPEN_FILES; i++) {
-        struct ktfs_file *kf = &ktfs_open_files[i];
-        lock_acquire(&kf->lock);
-        if ((kf->flags & KTFS_FILE_IN_USE) && (kf->inode_num == inode_num)) {
-            kf->flags = 0; // mark free
-            kf->io.intf = NULL;
-        }
-        lock_release(&kf->lock);
+    // open handles still read and write its blocks
+    if (ktfs_node_find(inode_num) != NULL) {
+        kprintf("KTFS Error: Inode %u is still open, not freed.\n", inode_num);
+        return -EBUSY;
     }
 
     // free data blocks and ptr blocks
@@ -2171,8 +2188,13 @@ int ktfs_link(const char * oldpath, const char * newpath) {
     }
     if (result == 0) result = ktfs_dir_add(parent_num, base, inode_num);
     if (result == 0) {
-        inode.nlink++;
-        result = ktfs_write_inode(inode_num, &inode);
+        // read again: dir_add can block, and a write through an open handle may
+        // have changed the inode (its mtime) meanwhile
+        result = ktfs_read_inode(inode_num, &inode);
+        if (result == 0) {
+            inode.nlink++;
+            result = ktfs_write_inode(inode_num, &inode);
+        }
     }
 
     if (result == 0 && cache_flush(ktfs_cache) != 0) result = -EIO;
@@ -2567,23 +2589,104 @@ int ktfs_flush(void) {
 }
 
 /**
- * Counts the open instances of an inode: slots in ktfs_open_files that are in
- * use and refer to inode_num. Each ktfs_open() takes its own slot, so this is
- * the number of opens not yet closed.
+ * Counts the open instances of an inode: the reference count of its shared node.
+ * Each ktfs_open() takes one reference, so this is the number of opens not yet closed.
  *
  * @param inode_num Inode number to look for
  *
  * @return int: Number of open instances of the inode (0 if it is not open)
  *
- * @note Call with ktfs_global_lock held, so slots are not taken or freed meanwhile
+ * @note Call with ktfs_global_lock held, so nodes are not taken or freed meanwhile
  */
 static int ktfs_open_node_count(uint16_t inode_num) {
-    int count = 0;
+    struct ktfs_node *node = ktfs_node_find(inode_num);
+    return (node != NULL) ? node->refcnt : 0;
+}
 
+/**
+ * Finds the shared in-memory node of an open inode
+ *
+ * @param inode_num Inode number to look for
+ *
+ * @return struct ktfs_node *: The node, or NULL if the inode is not open
+ *
+ * @note Nodes are taken and freed only under ktfs_global_lock. This does not block,
+ *       so a caller without that lock gets an answer that holds until it next blocks
+ */
+static struct ktfs_node *ktfs_node_find(uint16_t inode_num) {
+    if (inode_num == KTFS_RESERVED_INODE) return NULL;
     for (int i = 0; i < KTFS_MAX_OPEN_FILES; i++) {
-        const struct ktfs_file *kf = &ktfs_open_files[i];
-        if ((kf->flags & KTFS_FILE_IN_USE) && kf->inode_num == inode_num)
-            count++;
+        if (ktfs_nodes[i].refcnt > 0 && ktfs_nodes[i].inode_num == inode_num)
+            return &ktfs_nodes[i];
     }
-    return count;
+    return NULL;
+}
+
+/**
+ * Takes a reference on an inode's shared node for a new open handle. If the inode
+ * is already open its node is shared; otherwise a free node is filled from disk.
+ *
+ * @param inode_num Inode to open
+ * @param node_out Pointer to store the node
+ *
+ * @return int: 0 on success; -EISDIR for a directory, -EMFILE if no node is free,
+ *         error code if the inode cannot be read
+ *
+ * @note Call with ktfs_global_lock held. Side effects: May read the inode table
+ */
+static int ktfs_node_get(uint16_t inode_num, struct ktfs_node **node_out) {
+    struct ktfs_node *node = ktfs_node_find(inode_num);
+    if (node != NULL) {
+        node->refcnt++;
+        *node_out = node;
+        return 0;
+    }
+
+    for (int i = 0; i < KTFS_MAX_OPEN_FILES && node == NULL; i++) {
+        if (ktfs_nodes[i].refcnt == 0) node = &ktfs_nodes[i];
+    }
+    if (node == NULL) return -EMFILE; // not reached: one node per open file at most
+
+    // not open yet (ktfs_node_find returned NULL), so this reads the disk copy
+    struct ktfs_inode inode;
+    int result = ktfs_read_inode(inode_num, &inode);
+    if (result != 0) return result;
+    if (!(inode.flags & KTFS_INODE_FLAG_IN_USE)) return -ENOENT; // corrupt directory entry
+    if (inode.flags & KTFS_INODE_FLAG_DIR) return -EISDIR;       // directories are read with readdir
+
+    // the read above may block: claim the node only now, when nothing else can
+    // have opened this inode meanwhile (opens hold the global lock)
+    memcpy(&node->inode, &inode, sizeof(struct ktfs_inode));
+    node->inode_num = inode_num;
+    node->refcnt = 1;
+    *node_out = node;
+    return 0;
+}
+
+/**
+ * Drops an open handle's reference on its node. At the last reference the node is
+ * freed, and an orphan (deleted while open, nlink 0) is freed on disk.
+ *
+ * @param node Node the handle held
+ *
+ * @note Call with ktfs_global_lock held. Side effects: May free the inode and its
+ *       blocks, and flush the cache
+ */
+static void ktfs_node_put(struct ktfs_node *node) {
+    if (node->refcnt <= 0) {
+        kprintf("KTFS Warning: Node of inode %u released too often.\n", node->inode_num);
+        return;
+    }
+    if (--node->refcnt > 0) return;
+
+    // free the node first: ktfs_release_inode refuses an inode that is still open
+    struct ktfs_inode inode;
+    uint16_t inode_num = node->inode_num;
+    memcpy(&inode, &node->inode, sizeof(struct ktfs_inode));
+    node->inode_num = KTFS_RESERVED_INODE;
+
+    if ((inode.flags & KTFS_INODE_FLAG_IN_USE) && inode.nlink == 0) {
+        ktfs_release_inode(inode_num, &inode);
+        cache_flush(ktfs_cache);
+    }
 }

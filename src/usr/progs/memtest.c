@@ -20,21 +20,21 @@
 
 #include <stdint.h>
 
-#define PAGE        4096UL
-#define UMEM_END    0x100000000UL
-#define STACK_SIZE  (8UL << 20)              // USER_STACK_SIZE in src/sys/conf.h
-#define STACK_START (UMEM_END - STACK_SIZE)
-#define HEAP_START  0xE0000000UL
-#define HEAP_END    0xF0000000UL
+#define PAGE        4096UL                   ///< page size
+#define UMEM_END    0x100000000UL            ///< end of user memory
+#define STACK_SIZE  (8UL << 20)              ///< USER_STACK_SIZE in src/sys/conf.h
+#define STACK_START (UMEM_END - STACK_SIZE)  ///< lowest address of the stack region
+#define HEAP_START  0xE0000000UL             ///< start of the heap region
+#define HEAP_END    0xF0000000UL             ///< end of the heap region
 
-#define FILE_BUF    ((char *)HEAP_START)          // /bin/ls is read here
-#define ELF_BUF     ((char *)0xEA000000UL)        // patched copies are built here
-#define ZERO_PAGES  ((char *)0xED000000UL)        // never written by the parent
-#define FORK_SEEN   ((char *)0xEE000000UL)        // written before fork
-#define FORK_CHILD  ((char *)0xEE100000UL)        // written by the child only
+#define FILE_BUF    ((char *)HEAP_START)          ///< /bin/ls is read here
+#define ELF_BUF     ((char *)0xEA000000UL)        ///< patched copies are built here
+#define ZERO_PAGES  ((char *)0xED000000UL)        ///< never written by the parent
+#define FORK_SEEN   ((char *)0xEE000000UL)        ///< written before fork
+#define FORK_CHILD  ((char *)0xEE100000UL)        ///< written by the child only
 
-static int failures;
-static int survivor = 12345; // must keep its value through rejected execs
+static int failures;            ///< number of checks that failed
+static int survivor = 12345;    ///< must keep its value through rejected execs
 
 static void expect(const char * name, long result, long want);
 static void test_stack(void);
@@ -46,6 +46,14 @@ static void test_page_below_heap(void);
 static void test_out_of_memory(void);
 static int write_buf(long size);
 
+/**
+ * Entry point. Runs every check and prints "memtest: done, N failed". Run as
+ * "memtest heap" (by test_page_below_heap()), it only checks that the heap is
+ * writable.
+ *
+ * @param argc number of arguments, including the program name
+ * @param argv program name, optionally followed by "heap"
+ */
 void main(int argc, char ** argv) {
     // "memtest heap": run by test_page_below_heap (a copy of this program
     // with an extra segment just below the heap) to check the heap is writable
@@ -179,22 +187,27 @@ static void test_fork(void) {
 }
 
 // ELF64 offsets (little-endian)
-#define E_PHOFF   0x20
-#define E_PHNUM   0x38
-#define PH_SIZE   56
-#define P_TYPE    0
-#define P_FLAGS   4
-#define P_OFFSET  8
-#define P_VADDR   16
-#define P_PADDR   24
-#define P_FILESZ  32
-#define P_MEMSZ   40
-#define PT_LOAD   1
+#define E_PHOFF   0x20  ///< file header: offset of the program header table
+#define E_PHNUM   0x38  ///< file header: number of program headers
+#define PH_SIZE   56    ///< size of one program header
+#define P_TYPE    0     ///< program header: segment type
+#define P_FLAGS   4     ///< program header: permission flags
+#define P_OFFSET  8     ///< program header: file offset of the data
+#define P_VADDR   16    ///< program header: virtual address
+#define P_PADDR   24    ///< program header: physical address
+#define P_FILESZ  32    ///< program header: bytes in the file
+#define P_MEMSZ   40    ///< program header: bytes in memory
+#define PT_LOAD   1     ///< segment type of a loadable segment
 
+/** @brief Reads an unaligned 64-bit value. @param p where to read @return the value */
 static uint64_t get64(const char * p) { uint64_t v; memcpy(&v, p, 8); return v; }
+/** @brief Reads an unaligned 32-bit value. @param p where to read @return the value */
 static uint32_t get32(const char * p) { uint32_t v; memcpy(&v, p, 4); return v; }
+/** @brief Writes an unaligned 64-bit value. @param p where to write @param v value */
 static void put64(char * p, uint64_t v) { memcpy(p, &v, 8); }
+/** @brief Writes an unaligned 32-bit value. @param p where to write @param v value */
 static void put32(char * p, uint32_t v) { memcpy(p, &v, 4); }
+/** @brief Writes an unaligned 16-bit value. @param p where to write @param v value */
 static void put16(char * p, uint16_t v) { memcpy(p, &v, 2); }
 
 /**

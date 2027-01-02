@@ -194,6 +194,8 @@ int64_t syscall(const struct trap_frame * tfr) {
 /**
  * Exits the current process by calling process_exit()
  *
+ * @return int: does not return
+ *
  * @note Side effects: Exits the current process
  */
 int sysexit(void) {
@@ -262,6 +264,14 @@ int sysexec(int fd, int argc, char ** argv) {
 
 
 
+/**
+ * Creates a child process that is a copy of the current one, by calling
+ * process_fork(). The child resumes from the same trap frame with a0 = 0.
+ *
+ * @param tfr trap frame of the fork system call
+ *
+ * @return int: thread ID of the child, or a negative error code
+ */
 int sysfork(const struct trap_frame * tfr) {
     if(!tfr) return -EINVAL;
 
@@ -290,8 +300,15 @@ int syswait(int tid) {
     return rid;
 }
 
-//Returns 0 if msg is NULL or a NULL-terminated string (at most 512 bytes) in readable
-//user memory, -EFAULT for a bad address and -EINVAL if it is not NULL-terminated
+/**
+ * Checks a string passed in from user space.
+ *
+ * @param msg string pointer from the user, or NULL
+ *
+ * @return int: 0 if msg is NULL or a NULL-terminated string (at most 512
+ *         bytes) in readable user memory, -EFAULT for a bad address and
+ *         -EINVAL if it is not NULL-terminated
+ */
 int help_valid_str(const char * msg){
     if(msg == NULL){
         return 0;
@@ -300,6 +317,14 @@ int help_valid_str(const char * msg){
 }
 
 
+/**
+ * Prints a message from a user program on the console, prefixed with the
+ * thread's name and id.
+ *
+ * @param msg NULL-terminated string in user memory
+ *
+ * @return int: 0 on success, or the error from help_valid_str()
+ */
 int sysprint(const char * msg) {
     //Loop through msg to check if msg is null-terminated, return an error if not
     int res = help_valid_str(msg);
@@ -581,6 +606,17 @@ long syswrite(int fd, const void * buf, size_t len) {
 }
 
 
+/**
+ * Sends a control command to an open file descriptor. The argument is an
+ * unsigned long long in user memory (written for GETEND and GETPOS, read for
+ * SETEND and SETPOS, ignored for GETBLKSZ).
+ *
+ * @param fd file descriptor
+ * @param cmd IOCTL_ command
+ * @param arg pointer to the argument in user memory
+ *
+ * @return int: result of ioctl(), or -EBADFD, -EINVAL, -ENOTSUP or -EFAULT
+ */
 int sysioctl(int fd, int cmd, void * arg) {
     struct process *proc = current_process();
     //Ensure that fd is valid and return an error if not
@@ -625,12 +661,13 @@ int sysioctl(int fd, int cmd, void * arg) {
 
 /**
  * If wfdptr or rfdptr are negative, find a free fd in the table for them
- * Call create_pipeline and assign the wio and rio to wfdptr and rfdptr in the io table
+ * Call create_pipe and assign the wio and rio to wfdptr and rfdptr in the io table
  *
  * @param wfdptr pointer to fd to assign writeable io to, if negative find a valid one
  * @param rfdptr pointer to fd to assign readable io to, if negative find a valid one
  *
- * @return int: return 0 if succesful, -EBADFD if fd error, and -EMFILE if no fd left in iotab
+ * @return int: return 0 if succesful, -EBADFD if fd error, -EMFILE if no fd left
+ *         in iotab, and -ENOMEM if the pipe cannot be allocated
  *
  * @note Side effects: Modifies the io table of the current process and creates a pipe
  */
@@ -649,51 +686,59 @@ int syspipe(int * wfdptr, int * rfdptr) {
     }
 
     struct process *proc = current_process();
-    //If *wfdptr is negative, find a free fd in iotab and assign it to *wfdptr
-    if(*wfdptr < 0){
-        for(int i = 0; i < PROCESS_IOMAX; i++){
-            if(proc->iotab[i] == NULL){
-                *wfdptr = i;
-            }
+    int wfd = *wfdptr;
+    int rfd = *rfdptr;
+
+    //A negative fd means "choose one": take the lowest free fd, and for the
+    //read end one that is not the write end's (the two searches used to pick
+    //the same, last free fd, so a pipe with both fds chosen always failed)
+    if(wfd < 0){
+        for(int i = 0; i < PROCESS_IOMAX && wfd < 0; i++){
+            if(proc->iotab[i] == NULL)
+                wfd = i;
         }
-        if(*wfdptr < 0){
+        if(wfd < 0){
             kprintf("syspipe(): Error no free fd in iotab for *wfdptr");
             return -EMFILE;
         }
     }
-
-    //If *rfdptr is negative, find a free fd in iotab and assign it to *rfdptr
-    if(*rfdptr < 0){
-        for(int i = 0; i < PROCESS_IOMAX; i++){
-            if(proc->iotab[i] == NULL){
-                *rfdptr = i;
-            }
+    if(rfd < 0){
+        for(int i = 0; i < PROCESS_IOMAX && rfd < 0; i++){
+            if(proc->iotab[i] == NULL && i != wfd)
+                rfd = i;
         }
-        if(*rfdptr < 0){
+        if(rfd < 0){
             kprintf("syspipe(): Error no free fd in iotab for *rfdptr");
             return -EMFILE;
         }
     }
 
     //Check to ensure that provided or found fd are valid
-    if(*rfdptr == *wfdptr || *rfdptr >= PROCESS_IOMAX || * wfdptr >= PROCESS_IOMAX){
+    if(rfd == wfd || rfd >= PROCESS_IOMAX || wfd >= PROCESS_IOMAX){
         kprintf("syspipe(): Error invalid fd");
         return -EBADFD;
     }
-    if(proc->iotab[*rfdptr] != NULL || proc->iotab[*wfdptr] != NULL){
+    if(proc->iotab[rfd] != NULL || proc->iotab[wfd] != NULL){
         kprintf("syspipe(): Error provided fd is occupied in iotab");
         return -EBADFD;
     }
 
-    //Create the pipe and store its read and write io pointers to *rfdptr and *wfdptr in iotab
+    //Create the pipe and store its read and write io pointers in iotab
     struct io * wio = NULL;
     struct io * rio = NULL;
-    create_pipe(&wio, &rio);
+    int result = create_pipe(&wio, &rio);
+    if(result < 0){
+        kprintf("syspipe(): Error cannot create pipe");
+        return result;
+    }
 
-    proc->iotab[*wfdptr] = wio;
-    proc->iotab[*rfdptr] = rio;
+    proc->iotab[wfd] = wio;
+    proc->iotab[rfd] = rio;
 
-    return 0;   //Succesful syspipe run, wfdptr points to fd of wio and rfdptr points to fd of rio
+    //Report the fds only once the pipe exists
+    *wfdptr = wfd;
+    *rfdptr = rfd;
+    return 0;
 }
 
 

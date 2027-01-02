@@ -21,54 +21,58 @@
 //
 
 #ifndef VIORNG_BUFSZ
+/// Bytes of random data fetched from the device at a time
 #define VIORNG_BUFSZ 256
 #endif
 
 #ifndef VIORNG_NAME
+/// Name the device is registered under
 #define VIORNG_NAME "rng"
 #endif
 
 #ifndef VIORNG_IRQ_PRIO
+/// PLIC priority of the viorng interrupt
 #define VIORNG_IRQ_PRIO 1
 #endif
 
 // INTERNAL TYPE DEFINITIONS
 //
 
+/** @brief A VirtIO entropy device (random number generator) */
 struct viorng_device {
-    volatile struct virtio_mmio_regs * regs;
-    int irqno;
-    int instno;
+    volatile struct virtio_mmio_regs * regs;    ///< MMIO registers
+    int irqno;      ///< PLIC interrupt source number
+    int instno;     ///< instance number from register_device()
 
-    struct io io;
+    struct io io;   ///< I/O endpoint; a reference count of 0 means closed
 
+    /** @brief The single-entry virtqueue */
     struct {
-        uint16_t last_used_idx;
+        uint16_t last_used_idx; ///< used.idx when the last request was sent
 
         union {
-            struct virtq_avail avail;
-            char _avail_filler[VIRTQ_AVAIL_SIZE(1)];
+            struct virtq_avail avail;   ///< available ring
+            char _avail_filler[VIRTQ_AVAIL_SIZE(1)]; ///< room for a one-entry ring
         };
 
         union {
-            volatile struct virtq_used used;
-            char _used_filler[VIRTQ_USED_SIZE(1)];
+            volatile struct virtq_used used;    ///< used ring
+            char _used_filler[VIRTQ_USED_SIZE(1)];   ///< room for a one-entry ring
         };
 
-        // The first descriptor is a regular descriptor and is the one used in
-        // the avail and used rings.
+        // The first descriptor is a regular descriptor and is the one used in
+        // the avail and used rings.
 
-        struct virtq_desc desc[1];
-    } vq;
+        struct virtq_desc desc[1];  ///< descriptor pointing to buf
+    } vq;   ///< virtqueue 0
 
-    // bufcnt is the number of bytes left in buffer. The usable bytes are
-    // between buf+0 and buf+bufcnt. (We read from the end of the buffer.)
+    // bufcnt is the number of bytes left in buffer. The usable bytes are
+    // between buf+0 and buf+bufcnt. (We read from the end of the buffer.)
 
-    unsigned int bufcnt;
-    char buf[VIORNG_BUFSZ];
+    unsigned int bufcnt;        ///< random bytes left in buf
+    char buf[VIORNG_BUFSZ];     ///< random bytes from the device
 
-    //I added this condition variable to enable the viorng to condition wait
-    struct condition data_ready;
+    struct condition data_ready;    ///< broadcast by the ISR when the device fills buf
 };
 
 // INTERNAL FUNCTION DECLARATIONS

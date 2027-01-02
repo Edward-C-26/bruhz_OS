@@ -18,34 +18,50 @@
 // INTERNAL MACRO DEFINITIONS
 //
 
-// The ISPOW2 macro evaluates to 1 if its argument is either zero or a power of
-// two. The argument must be an integer type. Cast pointers to `uintptr_t` to
-// test pointer alignment.
-
+/**
+ * @brief Evaluates to 1 if its argument is either zero or a power of two. The
+ * argument must be an integer type. Cast pointers to `uintptr_t` to test
+ * pointer alignment.
+ */
 #define ISPOW2(n) (((n)&((n)-1)) == 0)
 
 // INTERNAL GLOBAL VARIABLES
 //
 
+/** @brief A registered device */
 static struct {
-    const char * name;
-    int (*openfn)(struct io ** ioptr, void * aux);
-    void * aux;
-} devtab[NDEV];
+    const char * name;  ///< device name, such as "uart"; NULL marks a free slot
+    int (*openfn)(struct io ** ioptr, void * aux);  ///< open function, or NULL
+    void * aux;         ///< argument passed to openfn (the driver's device)
+} devtab[NDEV];         ///< devices in registration order
 
-// EXPORTED GLOBAL VARIABLES
+// EXPORTED GLOBAL VARIABLES
 //
 
+/// Set to 1 by devmgr_init()
 char devmgr_initialized = 0;
 
 // EXPORTED FUNCTION DEFINITIONS
 //
 
+/**
+ * Initializes the device manager.
+ */
 void devmgr_init(void) {
     trace("%s()", __func__);
     devmgr_initialized = 1;
 }
 
+/**
+ * Adds a device to the device table. Devices with the same name are numbered
+ * in the order they register. Panics if the table is full.
+ *
+ * @param name device name, such as "uart"
+ * @param openfn function open_device() calls, or NULL if it cannot be opened
+ * @param aux argument passed to @p openfn
+ *
+ * @return instance number of the device among those with this name
+ */
 int register_device (
     const char * name,
     int (*openfn)(struct io ** ioptr, void * aux),
@@ -69,6 +85,16 @@ int register_device (
     panic(NULL);
 }
 
+/**
+ * Opens a device by name and instance number.
+ *
+ * @param name device name
+ * @param instno instance number (0 for the first device with this name)
+ * @param ioptr where to put the opened I/O endpoint
+ *
+ * @return 0 on success, -ENODEV if there is no such device, -ENOTSUP if it
+ * cannot be opened, or the device's open error
+ */
 int open_device(const char * name, int instno, struct io ** ioptr) {
     int i, k = 0;
 
@@ -94,6 +120,15 @@ int open_device(const char * name, int instno, struct io ** ioptr) {
     return -ENODEV;
 }
 
+/**
+ * Splits a device spec such as "uart1" into a name and an instance number.
+ * The number is cut off @p spec, leaving the name ("uart").
+ *
+ * @param spec device spec; modified in place
+ *
+ * @return the instance number, or -EINVAL if @p spec does not end in a
+ * number or has characters that are not printable
+ */
 int parse_device_spec(char * spec) {
     char * s = spec; // position in string
     char * p = NULL; // start of number

@@ -15,13 +15,14 @@
 
 #include "cache.h"
 
+/** @brief Write-back block cache in front of a block device, with LRU replacement */
 struct cache {
-    struct io* bkgio; // the backend io pointer that points to the blkio device
-    int blk_locked[CACHE_BLOCKS]; // keep track of which blocks within the cache is being used by the driver
-    int blk_dirty[CACHE_BLOCKS]; // keep track of which blocks have been written to and has not been updated to the disk
-    void* cache_blk[CACHE_BLOCKS]; // stores the 512UL data that will be loaded in if there is a read miss
-    unsigned long long blk_pos[CACHE_BLOCKS]; // stores the position of data stored in each cache block within the disk, used to check for misses and hits when called again
-    int last_used_order[CACHE_BLOCKS]; // keep track of which block within the cache has been used last
+    struct io* bkgio; ///< the backend io pointer that points to the blkio device
+    int blk_locked[CACHE_BLOCKS]; ///< keep track of which blocks within the cache is being used by the driver
+    int blk_dirty[CACHE_BLOCKS]; ///< keep track of which blocks have been written to and has not been updated to the disk
+    void* cache_blk[CACHE_BLOCKS]; ///< stores the 512UL data that will be loaded in if there is a read miss
+    unsigned long long blk_pos[CACHE_BLOCKS]; ///< stores the position of data stored in each cache block within the disk, used to check for misses and hits when called again
+    int last_used_order[CACHE_BLOCKS]; ///< use order of each block: the highest value is replaced first
 
 };
 

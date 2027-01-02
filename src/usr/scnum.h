@@ -24,7 +24,7 @@
 #define SYSCALL_IOCTL   19  // issue ioctl on fd
 #define SYSCALL_PIPE    20  // create a pipe
 
-#define SYSCALL_IODUP   21  //MP 3.3: Duplicates an IO pointer
+#define SYSCALL_IODUP   21  // duplicate an fd
 
 // Folders, links and file information (KTFS v2). Relative paths are taken
 // from the calling process's current directory.

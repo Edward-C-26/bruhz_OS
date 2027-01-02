@@ -39,7 +39,16 @@
 // INTERNAL FUNCTION DECLARATIONS
 //
 
-
+/**
+ * @brief Builds the initial user stack for exec: argv[] and its strings, at
+ * the top of a page that will be mapped as the highest page of user memory.
+ * The pointers written into argv[] are user addresses.
+ * @param stack kernel address of the stack page
+ * @param argc number of arguments
+ * @param argv arguments (still in the old program's memory)
+ * @return bytes used at the top of the page (a multiple of 16), or -ENOMEM if
+ * the arguments do not fit in one page
+ */
 static int build_stack(void * stack, int argc, char ** argv);
 
 
@@ -48,10 +57,10 @@ static void fork_func(struct condition * forked, struct trap_frame * tfr);
 // INTERNAL GLOBAL VARIABLES
 //
 
-
+/// Process of the main kernel thread, set up by procmgr_init()
 static struct process main_proc;
 
-
+/// All processes, indexed by process index; NULL marks a free slot
 static struct process * proctab[NPROC] = {
     &main_proc
 };
@@ -59,6 +68,7 @@ static struct process * proctab[NPROC] = {
 // EXPORTED GLOBAL VARIABLES
 //
 
+/// Set to 1 by procmgr_init()
 char procmgr_initialized = 0;
 
 // EXPORTED FUNCTION DEFINITIONS
@@ -95,6 +105,21 @@ void procmgr_init(void) {
     procmgr_initialized = 1;
 }
 
+/**
+ * Replaces the current process's program with an ELF executable and jumps to
+ * it in U-mode. The file is checked before the old program is freed, so a bad
+ * file returns an error to the caller; a failure after that (out of memory
+ * while loading) ends the process.
+ *
+ * @param exeio executable; exec takes over this reference and closes it
+ * @param argc number of arguments
+ * @param argv arguments, copied onto the new user stack
+ *
+ * @return int: only returns on failure: -ENOMEM, or the error from
+ *         elf_checks()
+ *
+ * @note Side effects: frees the old user memory and regions.
+ */
 int process_exec(struct io * exeio, int argc, char ** argv) {
     int result = 0;
     struct process *proc = current_process();
